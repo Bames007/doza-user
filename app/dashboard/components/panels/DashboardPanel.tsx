@@ -51,6 +51,7 @@ import { useActiveSession } from "@/app/dashboard/hooks/useSession";
 import { usePendingLinkRequests } from "../../hooks/usePendingLinkRequest";
 import { useNotifications } from "../../hooks/useNotification";
 import AppointmentCountdown from "../ui/AppointmentCountdown";
+import { UpcomingActivityPanel } from "../panels/UpcomingActivityPanel";
 
 // ─── SessionRating (unchanged) ────────────────────────────────
 const SessionRating = ({
@@ -1099,6 +1100,8 @@ export default function DashboardPanel() {
             </div>
           </div>
         </div>
+
+        <UpcomingActivityPanel />
       </div>
 
       {/* Pending Link Request Popup */}

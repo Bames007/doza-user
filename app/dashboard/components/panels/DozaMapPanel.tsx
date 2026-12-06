@@ -28,7 +28,6 @@ import {
   AlertTriangle,
   Star,
   Calendar,
-  Info,
   ShoppingCart,
   Beaker,
   Check,
@@ -41,7 +40,14 @@ import { useCenterSearch } from "../../hooks/useCenterSearch";
 import { poppins } from "@/app/constants";
 import { useDashboard } from "../../DashboardContext";
 import { useUser } from "../../hooks/useProfile";
+import {
+  useBookableSlots,
+  useCenterAppointmentsTaken,
+} from "../../hooks/useBookableSlots";
 import { mutate } from "swr";
+import { usePharmacyCart } from "../../hooks/usePharmacyCart";
+import { PharmacyCartSheet } from "../ui/PharmacyCartSheet";
+import { ShoppingBag } from "lucide-react"; // add to existing lucide import
 import DatePicker from "@/app/components/CustomDatePicker";
 
 // ─── sessionStorage helpers ─────────────────────────────
@@ -427,6 +433,9 @@ const DozaMapPanel = memo(function DozaMapPanel() {
   const { setActivePanel } = useDashboard();
   const { user } = useUser();
 
+  const cart = usePharmacyCart();
+  const [cartOpen, setCartOpen] = useState(false);
+
   // ─── Persisted state (unchanged) ──────────────────
   const [searchQuery, setSearchQuery] = useState<string>(
     () => ssGet("dmap:searchQuery") || "",
@@ -673,9 +682,34 @@ const DozaMapPanel = memo(function DozaMapPanel() {
   }, []);
 
   // ─── Actions (unchanged) ──────────────────────────
-  const handleAction = (center: SearchResult, match?: MatchItem) => {
-    setSelectedCenterForAction(center);
+  const handleAction = (
+    center: SearchResult,
+    match?: MatchItem,
+    mode: "now" | "cart" = "now",
+  ) => {
     const selected = match || center.matches?.[0] || null;
+
+    if (mode === "cart" && selected) {
+      cart.add(
+        {
+          centerId: center.centerId,
+          centerName: center.centerName,
+          centerAddress: center.address || "",
+          centerLocation: center.location,
+        },
+        {
+          id: selected.id,
+          name: selected.name,
+          price: Math.round(selected.price * (1 + RETAIL_MARKUP_PERCENT / 100)),
+          unit: selected.unit,
+        },
+      );
+      setCartOpen(true);
+      return;
+    }
+
+    // existing "now" path (unchanged)
+    setSelectedCenterForAction(center);
     setSelectedMatch(selected);
     const now = new Date();
     now.setHours(now.getHours() + 1);
@@ -697,6 +731,7 @@ const DozaMapPanel = memo(function DozaMapPanel() {
       return;
     }
     if (!selectedCenterForAction) return;
+
     const actionType = searchType;
     if (actionType === "service" && (!actionDate || !actionTime)) {
       setActionError("Please select a date and time for the appointment.");
@@ -710,90 +745,160 @@ const DozaMapPanel = memo(function DozaMapPanel() {
       setActionError("Please enter your delivery address.");
       return;
     }
+
     setActionSubmitting(true);
     setActionError("");
+
     try {
-      const endpoint = `/api/centers/${selectedCenterForAction.centerId}/doza-requests`;
-      let payload: any = { centerId: selectedCenterForAction.centerId };
       if (actionType === "service") {
-        payload = {
-          ...payload,
-          patientName: user.fullName || "User",
-          patientPhone: user.profile?.phone || "",
-          patientEmail: user.email || "",
-          dozaUserId: user.id,
-          type: "consultation",
-          startTime: new Date(`${actionDate}T${actionTime}`).toISOString(),
-          endTime: new Date(
-            new Date(`${actionDate}T${actionTime}`).getTime() + 30 * 60000,
-          ).toISOString(),
-          notes: actionNotes || "General consultation",
-        };
-      } else if (actionType === "drug") {
-        payload = {
-          ...payload,
-          patientName: user.fullName || "User",
-          patientPhone: user.profile?.phone || "",
-          patientEmail: user.email || "",
-          dozaUserId: user.id,
-          type: "prescription",
-          medication: selectedMatch?.name,
-          dosage: selectedMatch?.unit || "",
-          quantity: 1,
-          notes: actionNotes || `Request for ${selectedMatch?.name}`,
-          fulfillmentMethod,
-        };
-        if (fulfillmentMethod === "delivery")
-          payload.deliveryAddress = deliveryAddress;
-      } else if (actionType === "test") {
-        payload = {
-          ...payload,
-          patientName: user.fullName || "User",
-          patientPhone: user.profile?.phone || "",
-          patientEmail: user.email || "",
-          dozaUserId: user.id,
-          type: "test",
-          testName: selectedMatch?.name,
-          notes: actionNotes || `Request for ${selectedMatch?.name}`,
-        };
-      }
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-user-id": user.id },
-        body: JSON.stringify(payload),
-      });
-      const contentType = res.headers.get("content-type");
-      if (!contentType || !contentType.includes("application/json")) {
-        const text = await res.text();
-        throw new Error(
-          `Server returned ${res.status}: ${text.substring(0, 100)}`,
-        );
-      }
-      if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.error || `HTTP ${res.status}`);
-      }
-      const data = await res.json();
-      if (data.success) {
+        const startTime = new Date(`${actionDate}T${actionTime}`).toISOString();
+        const endTime = new Date(
+          new Date(startTime).getTime() + 30 * 60_000,
+        ).toISOString();
+
+        const res = await fetch("/api/center-appointments", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-user-id": user.id },
+          credentials: "include",
+          body: JSON.stringify({
+            type: "service",
+            centerId: selectedCenterForAction.centerId,
+            centerName: selectedCenterForAction.centerName,
+            centerAddress: selectedCenterForAction.address ?? "",
+            centerLocation: selectedCenterForAction.location ?? undefined,
+            patientName: user.fullName || "User",
+            patientPhone: user.profile?.phone || "",
+            patientEmail: user.email || "",
+            startTime,
+            endTime,
+            notes: actionNotes || "General consultation",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          let msg = data.error || "Could not book appointment";
+          const fieldErrors = data?.details?.fieldErrors as
+            | Record<string, string[]>
+            | undefined;
+          if (fieldErrors) {
+            const parts = Object.entries(fieldErrors)
+              .filter(([, errs]) => Array.isArray(errs) && errs.length > 0)
+              .map(([f, errs]) => `${f}: ${errs.join(", ")}`);
+            if (parts.length) msg += ` — ${parts.join("; ")}`;
+          }
+          throw new Error(msg);
+        }
+
+        mutate("/api/center-appointments");
+        window.dispatchEvent(new Event("doza-center-appointments-changed"));
+
         setShowActionModal(false);
         setSelectedCenterForAction(null);
         setSelectedMatch(null);
-        window.dispatchEvent(new Event("doza-request-created"));
-        if (actionType === "service") {
-          mutate("/api/appointments");
-          alert(
-            `Appointment booked successfully at ${selectedCenterForAction.centerName}!`,
-          );
-        } else if (actionType === "drug") {
-          alert(
-            `Medication order placed at ${selectedCenterForAction.centerName}.`,
-          );
-        } else {
-          alert(`Test request sent to ${selectedCenterForAction.centerName}.`);
-        }
-      } else {
-        setActionError(data.error || "Action failed.");
+        alert(
+          `Appointment booked at ${selectedCenterForAction.centerName}!\nA reminder was scheduled 30 minutes before.`,
+        );
+        return;
       }
+
+      if (actionType === "drug") {
+        const basePrice = selectedMatch?.price ?? 0;
+        const retailPrice = Math.round(
+          basePrice * (1 + RETAIL_MARKUP_PERCENT / 100),
+        );
+
+        const res = await fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-user-id": user.id },
+          credentials: "include",
+          body: JSON.stringify({
+            centerId: selectedCenterForAction.centerId,
+            centerName: selectedCenterForAction.centerName,
+            centerAddress: selectedCenterForAction.address ?? "",
+            centerLocation: selectedCenterForAction.location ?? undefined,
+            items: selectedMatch
+              ? [
+                  {
+                    id: selectedMatch.id,
+                    name: selectedMatch.name,
+                    price: retailPrice,
+                    quantity: 1,
+                    unit: selectedMatch.unit ?? undefined,
+                  },
+                ]
+              : [],
+            fulfillmentMethod,
+            deliveryAddress:
+              fulfillmentMethod === "delivery"
+                ? deliveryAddress.trim()
+                : undefined,
+            notes: actionNotes || "",
+            patientName: user.fullName || "User",
+            patientPhone: user.profile?.phone || "",
+            patientEmail: user.email || "",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || "Could not place order");
+        }
+
+        mutate("/api/orders");
+        mutate("/api/reminders");
+        window.dispatchEvent(new Event("doza-orders-changed"));
+
+        setShowActionModal(false);
+        setSelectedCenterForAction(null);
+        setSelectedMatch(null);
+        alert(
+          `Order placed at ${selectedCenterForAction.centerName}!\nReceipt #${data.data.receiptNumber}\nView it in your dashboard → Orders.`,
+        );
+        return;
+      }
+
+      // ── TEST REQUESTS → same endpoint as appointments, type "test" ──
+      const res = await fetch("/api/center-appointments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-user-id": user.id },
+        credentials: "include",
+        body: JSON.stringify({
+          type: "test",
+          centerId: selectedCenterForAction.centerId,
+          centerName: selectedCenterForAction.centerName,
+          centerAddress: selectedCenterForAction.address ?? "",
+          centerLocation: selectedCenterForAction.location ?? undefined,
+          patientName: user.fullName || "User",
+          patientPhone: user.profile?.phone || "",
+          patientEmail: user.email || "",
+          testName: selectedMatch?.name ?? null,
+          notes: actionNotes || `Request for ${selectedMatch?.name}`,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        let msg = data.error || "Could not send test request";
+        const fieldErrors = data?.details?.fieldErrors as
+          | Record<string, string[]>
+          | undefined;
+        if (fieldErrors) {
+          const parts = Object.entries(fieldErrors)
+            .filter(([, errs]) => Array.isArray(errs) && errs.length > 0)
+            .map(([f, errs]) => `${f}: ${errs.join(", ")}`);
+          if (parts.length) msg += ` — ${parts.join("; ")}`;
+        }
+        throw new Error(msg);
+      }
+
+      mutate("/api/center-appointments");
+      mutate("/api/reminders");
+      window.dispatchEvent(new Event("doza-center-appointments-changed"));
+
+      setShowActionModal(false);
+      setSelectedCenterForAction(null);
+      setSelectedMatch(null);
+      alert(
+        `Test request sent to ${selectedCenterForAction.centerName}!\nView it in your dashboard → Appointments.`,
+      );
     } catch (err: any) {
       console.error(err);
       setActionError(err.message || "Network error. Please try again.");
@@ -1112,9 +1217,10 @@ const DozaMapPanel = memo(function DozaMapPanel() {
                     setIsFullscreenMap(false);
                   }}
                   onAction={(match?: MatchItem) => handleAction(result, match)}
-                  onFocusMap={() => {
-                    handleSelect(result, true);
-                  }}
+                  onAddToCart={(match?: MatchItem) =>
+                    handleAction(result, match, "cart")
+                  } // ← NEW
+                  onFocusMap={() => handleSelect(result, true)}
                   actionLabel={actionLabel}
                 />
               ))
@@ -1176,6 +1282,9 @@ const DozaMapPanel = memo(function DozaMapPanel() {
                             onAction={(match?: MatchItem) =>
                               handleAction(result, match)
                             }
+                            onAddToCart={(match?: MatchItem) =>
+                              handleAction(result, match, "cart")
+                            }
                             actionLabel={actionLabel}
                           />
                         </Popup>
@@ -1218,6 +1327,9 @@ const DozaMapPanel = memo(function DozaMapPanel() {
                               maxDistance={maxDistance}
                               onAction={(match?: MatchItem) =>
                                 handleAction(result, match)
+                              }
+                              onAddToCart={(match?: MatchItem) =>
+                                handleAction(result, match, "cart")
                               }
                               actionLabel={actionLabel}
                             />
@@ -1310,6 +1422,40 @@ const DozaMapPanel = memo(function DozaMapPanel() {
           />
         )}
       </AnimatePresence>
+
+      <AnimatePresence>
+        {cart.count > 0 && (
+          <motion.button
+            key="cart-fab"
+            initial={{ scale: 0, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0, opacity: 0 }}
+            transition={{ type: "spring", stiffness: 380, damping: 28 }}
+            onClick={() => setCartOpen(true)}
+            className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-[150] min-h-14 min-w-14 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xl flex items-center justify-center gap-2 px-4 active:scale-95 transition-all"
+            aria-label={`Open cart (${cart.count} items)`}
+          >
+            <ShoppingBag className="w-5 h-5" />
+            <span className="text-sm font-bold tabular-nums">{cart.count}</span>
+          </motion.button>
+        )}
+      </AnimatePresence>
+
+      <PharmacyCartSheet
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        center={cart.center}
+        items={cart.items}
+        subtotal={cart.subtotal}
+        user={user}
+        remove={cart.remove}
+        updateQty={cart.updateQty}
+        clear={cart.clear}
+        onOrderPlaced={(receiptNumber) => {
+          window.dispatchEvent(new Event("doza-orders-changed"));
+          alert(`Order placed! Receipt #${receiptNumber}`);
+        }}
+      />
     </motion.div>
   );
 });
@@ -1356,75 +1502,51 @@ const ActionModal = memo(function ActionModal({
   deliveryAddress: string;
   setDeliveryAddress: (val: string) => void;
 }) {
-  const [availableSlots, setAvailableSlots] = useState<string[]>([]);
-  const [loadingSlots, setLoadingSlots] = useState(false);
-  const [appointmentsForDate, setAppointmentsForDate] = useState<any[]>([]);
   const { user } = useUser();
+  const { location: userLoc } = useUserLocation();
 
-  const fetchSlots = useCallback(async () => {
-    if (type !== "service" || !date || !center.centerId || !user?.id) return;
-    setLoadingSlots(true);
-    try {
-      const res = await fetch(
-        `/api/centers/${center.centerId}/appointments?date=${date}`,
-        { headers: { "x-user-id": user.id } },
-      );
-      if (!res.ok) {
-        setAppointmentsForDate([]);
-        return;
-      }
-      const data = await res.json();
-      setAppointmentsForDate(data.success ? data.data || [] : []);
-    } catch (err) {
-      console.warn("Failed to fetch appointments, using no conflicts:", err);
-      setAppointmentsForDate([]);
-    } finally {
-      setLoadingSlots(false);
-    }
-  }, [type, date, center.centerId, user?.id]);
+  const { takenSlots, loadingTaken } = useCenterAppointmentsTaken(
+    type === "service" ? center.centerId : null,
+    date,
+    user?.id,
+  );
 
+  const { bookableSlots } = useBookableSlots({
+    date,
+    operatingHours: center.operatingHours,
+    takenSlots,
+  });
+
+  // Auto-clear a time that becomes invalid (date changed, slot passed, etc.)
   useEffect(() => {
-    fetchSlots();
-  }, [fetchSlots]);
-
-  const generateTimeSlots = useCallback(() => {
-    if (type !== "service") return [];
-    const hours = center.operatingHours;
-    if (!hours || !hours.opening || !hours.closing) {
-      const slots: string[] = [];
-      for (let h = 9; h < 17; h++) {
-        slots.push(`${String(h).padStart(2, "0")}:00`);
-        slots.push(`${String(h).padStart(2, "0")}:30`);
-      }
-      return slots;
+    if (time && !bookableSlots.includes(time)) {
+      onTimeChange("");
     }
-    const [openHour, openMin] = hours.opening.split(":").map(Number);
-    const [closeHour, closeMin] = hours.closing.split(":").map(Number);
-    const slots: string[] = [];
-    const current = new Date();
-    current.setHours(openHour, openMin, 0, 0);
-    const close = new Date();
-    close.setHours(closeHour, closeMin, 0, 0);
-    while (current < close) {
-      const h = String(current.getHours()).padStart(2, "0");
-      const m = String(current.getMinutes()).padStart(2, "0");
-      slots.push(`${h}:${m}`);
-      current.setMinutes(current.getMinutes() + 30);
-    }
-    return slots;
-  }, [center.operatingHours, type]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookableSlots]);
 
-  useEffect(() => {
-    if (type !== "service") return;
-    const allSlots = generateTimeSlots();
-    const takenTimes = appointmentsForDate
-      .filter((app) => app.status !== "cancelled" && app.status !== "completed")
-      .map((app) => {
-        const start = new Date(app.startTime);
-        return `${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`;
-      });
-    setAvailableSlots(allSlots.filter((slot) => !takenTimes.includes(slot)));
-  }, [appointmentsForDate, generateTimeSlots, type]);
+  // Pickup distance + directions for mobile UX
+  const pickupDistance =
+    userLoc && center.location
+      ? (() => {
+          const R = 6371;
+          const toRad = (v: number) => (v * Math.PI) / 180;
+          const dLat = toRad(center.location.lat - userLoc.lat);
+          const dLng = toRad(center.location.lng - userLoc.lng);
+          const s =
+            Math.sin(dLat / 2) ** 2 +
+            Math.cos(toRad(userLoc.lat)) *
+              Math.cos(toRad(center.location.lat)) *
+              Math.sin(dLng / 2) ** 2;
+          return R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+        })()
+      : null;
+
+  const directionsUrl = center.location
+    ? `https://www.google.com/maps/dir/?api=1${
+        userLoc ? `&origin=${userLoc.lat},${userLoc.lng}` : ""
+      }&destination=${center.location.lat},${center.location.lng}&travelmode=driving`
+    : null;
 
   const minDate = new Date();
   minDate.setHours(0, 0, 0, 0);
@@ -1564,35 +1686,37 @@ const ActionModal = memo(function ActionModal({
                 <label className="block text-[10px] font-bold text-emerald-700 uppercase tracking-wider">
                   Time *
                 </label>
-                {loadingSlots ? (
+                {loadingTaken ? (
                   <div className="flex items-center gap-2 text-emerald-700/70 text-sm">
                     <Loader2 className="w-4 h-4 animate-spin" /> Loading
                     available slots…
                   </div>
+                ) : bookableSlots.length === 0 ? (
+                  <div className="text-sm text-emerald-700/70 bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <span>
+                      No future slots available on this day. Try a different
+                      date.
+                    </span>
+                  </div>
                 ) : (
-                  <div className="grid grid-cols-3 gap-2 max-h-48 overflow-y-auto custom-emerald-scrollbar">
-                    {availableSlots.length > 0 ? (
-                      availableSlots.map((slot) => (
-                        <button
-                          key={slot}
-                          type="button"
-                          onClick={() => onTimeChange(slot)}
-                          className={cn(
-                            "min-h-11 rounded-xl text-sm font-semibold border transition-colors",
-                            time === slot
-                              ? "bg-emerald-600 border-emerald-600 text-white"
-                              : "bg-white border-emerald-200 text-emerald-800 hover:bg-emerald-50",
-                            FOCUS,
-                          )}
-                        >
-                          {slot}
-                        </button>
-                      ))
-                    ) : (
-                      <p className="text-sm text-emerald-700/70 col-span-3">
-                        No available slots on this day.
-                      </p>
-                    )}
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto custom-emerald-scrollbar">
+                    {bookableSlots.map((slot) => (
+                      <button
+                        key={slot}
+                        type="button"
+                        onClick={() => onTimeChange(slot)}
+                        className={cn(
+                          "min-h-11 rounded-xl text-sm font-semibold border transition-colors tabular-nums",
+                          time === slot
+                            ? "bg-emerald-600 border-emerald-600 text-white"
+                            : "bg-white border-emerald-200 text-emerald-800 hover:bg-emerald-50",
+                          FOCUS,
+                        )}
+                      >
+                        {slot}
+                      </button>
+                    ))}
                   </div>
                 )}
                 <p className="text-xs text-emerald-700/60">
@@ -1627,7 +1751,7 @@ const ActionModal = memo(function ActionModal({
                     type="button"
                     onClick={() => setFulfillmentMethod("pickup")}
                     className={cn(
-                      "relative flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-colors min-h-[88px]",
+                      "relative flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-colors min-h-[96px]",
                       fulfillmentMethod === "pickup"
                         ? "border-emerald-600 bg-emerald-50"
                         : "border-emerald-100 bg-white hover:border-emerald-200",
@@ -1652,8 +1776,10 @@ const ActionModal = memo(function ActionModal({
                     >
                       Pickup
                     </span>
-                    <span className="text-[11px] text-emerald-700/60 mt-0.5">
-                      Visit the store
+                    <span className="text-[11px] text-emerald-700/70 mt-0.5 text-center leading-tight">
+                      {pickupDistance != null
+                        ? `${pickupDistance.toFixed(1)} km away`
+                        : "Visit the store"}
                     </span>
                     {fulfillmentMethod === "pickup" && (
                       <motion.div
@@ -1669,7 +1795,7 @@ const ActionModal = memo(function ActionModal({
                     type="button"
                     onClick={() => setFulfillmentMethod("delivery")}
                     className={cn(
-                      "relative flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-colors min-h-[88px]",
+                      "relative flex flex-col items-center justify-center p-3 rounded-xl border-2 transition-colors min-h-[96px]",
                       fulfillmentMethod === "delivery"
                         ? "border-emerald-600 bg-emerald-50"
                         : "border-emerald-100 bg-white hover:border-emerald-200",
@@ -1708,6 +1834,22 @@ const ActionModal = memo(function ActionModal({
                     )}
                   </button>
                 </div>
+
+                {fulfillmentMethod === "pickup" && directionsUrl && (
+                  <a
+                    href={directionsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className={cn(
+                      "mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:text-emerald-900 underline underline-offset-2",
+                      FOCUS,
+                    )}
+                  >
+                    <Navigation className="w-3.5 h-3.5" />
+                    Get directions to {center.centerName}
+                  </a>
+                )}
               </div>
               {fulfillmentMethod === "delivery" && (
                 <div className="space-y-1.5">
@@ -1807,6 +1949,7 @@ function InfoWindowContent({
   place: SearchResult;
   maxDistance: number;
   onAction: (match?: MatchItem) => void;
+  onAddToCart?: (match?: MatchItem) => void;
   actionLabel: string;
 }) {
   const status = getStatusLabel(place.operatingHours);
@@ -1956,6 +2099,7 @@ function ResultCard({
   maxDistance,
   onClick,
   onAction,
+  onAddToCart, // ← add
   onFocusMap,
   actionLabel,
 }: {
@@ -1964,6 +2108,7 @@ function ResultCard({
   maxDistance: number;
   onClick: () => void;
   onAction: (match?: MatchItem) => void;
+  onAddToCart?: (match?: MatchItem) => void; // ← add
   onFocusMap: () => void;
   actionLabel: string;
 }) {
@@ -2112,6 +2257,25 @@ function ResultCard({
                     )}
                     <span className="truncate">{actionLabel}</span>
                   </button>
+
+                  {/* Add-to-cart — only shown when the user is searching drugs */}
+                  {actionLabel === "Order Now" && onAddToCart && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAddToCart(firstMatch);
+                      }}
+                      className={cn(
+                        "shrink-0 w-11 min-h-11 rounded-xl transition-colors touch-manipulation flex items-center justify-center border bg-white hover:bg-emerald-50 text-emerald-700 border-emerald-200",
+                        FOCUS,
+                      )}
+                      title="Add to cart"
+                      aria-label="Add to cart"
+                    >
+                      <ShoppingBag className="w-4 h-4 shrink-0" />
+                    </button>
+                  )}
+
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -2130,6 +2294,23 @@ function ResultCard({
                     <MapPin className="w-4 h-4 shrink-0" />
                   </button>
                 </div>
+
+                {isActive && (
+                  <div className="text-[11px] text-emerald-700/70 font-medium flex items-center gap-1.5 px-1">
+                    <Navigation className="w-3 h-3 shrink-0" />
+                    <span>{result.distance.toFixed(1)} km from you</span>
+                    <a
+                      href={`https://www.google.com/maps/dir/?api=1&destination=${result.location.lat},${result.location.lng}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="underline text-emerald-700 hover:text-emerald-900 font-semibold"
+                    >
+                      Directions
+                    </a>
+                  </div>
+                )}
+
                 {result.matches.length > 1 && (
                   <div className="space-y-1.5">
                     <button

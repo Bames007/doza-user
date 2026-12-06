@@ -15,11 +15,26 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { cn } from "@/app/utils/utils";
+import dynamic from "next/dynamic";
 import type { WorkoutSnapshot } from "@/app/dashboard/hooks/useWorkoutTracker";
-import { WorkoutMap } from "./WorkoutMap";
+// import { WorkoutMap } from "./WorkoutMap";
 import ShareWorkoutModal from "./ShareWorkoutModal";
 import { getTrackerConfig } from "./activityTrackerConfig";
 import { getChallengeImage } from "../challengeImages";
+
+const WorkoutMap = dynamic(
+  () => import("./WorkoutMap").then((m) => m.WorkoutMap),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full h-full bg-slate-900 animate-pulse flex items-center justify-center">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+          Loading map…
+        </span>
+      </div>
+    ),
+  },
+);
 
 /* ── formatters ─────────────────────────────────────────── */
 function fmtDuration(ms: number) {

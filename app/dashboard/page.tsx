@@ -1,13 +1,13 @@
 // app/dashboard/page.tsx
 "use client";
 
+import dynamic from "next/dynamic";
 import { useDashboard } from "./DashboardContext";
 
 import DashboardPanel from "./components/panels/DashboardPanel";
 import HealthTrackerPanel from "./components/panels/HealthTrackerPanel";
 import FamilyPanel from "./components/panels/FamilyPanel";
 import DozaMedicsPanel from "./components/panels/DozaMedicPanel";
-import DozaMapPanel from "./components/panels/DozaMapPanel";
 import ProfilePanel from "./components/panels/ProfilePanel";
 import SettingsPanel from "./components/panels/SettingsPanel";
 import HelpPanel from "./components/panels/HelpPanel";
@@ -20,6 +20,22 @@ import AppointmentsPanel from "./components/panels/AppointmentPanel";
 import DozaPanel from "./components/panels/DozaPanel";
 import DozaTherapistPanel from "./components/panels/DozaTherapistPanel";
 import MoodboardHistoryPanel from "./components/panels/MoodBoardHistoryPanel";
+import { UpcomingActivityPanel } from "./components/panels/UpcomingActivityPanel";
+
+// ── Leaflet-backed panel: must skip SSR ─────────────────────────
+// DozaMapPanel imports react-leaflet at module load, which touches
+// `window` and crashes the server render. Load it client-only.
+const DozaMapPanel = dynamic(() => import("./components/panels/DozaMapPanel"), {
+  ssr: false,
+  loading: () => (
+    <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3">
+      <div className="w-8 h-8 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700/70">
+        Loading map…
+      </p>
+    </div>
+  ),
+});
 
 // ⚠️ useBackGuard + ExitConfirmModal are mounted ONCE, in
 //    DashboardClientWrapper.tsx (BackButtonGuard).
@@ -57,7 +73,7 @@ export default function DashboardPage() {
       case "doza-panel":
         return <DozaPanel />;
       case "doza-map":
-        return <DozaMapPanel />;
+        return <DozaMapPanel />; // ← dynamic wrapper, ssr: false
       case "profile":
         return <ProfilePanel />;
       case "settings":
@@ -66,6 +82,12 @@ export default function DashboardPage() {
         return <AppointmentsPanel />;
       case "help":
         return <HelpPanel />;
+      case "orders":
+        return <UpcomingActivityPanel mode="orders" />;
+      case "reminders":
+        return <UpcomingActivityPanel mode="reminders" />;
+      case "appointments-list":
+        return <UpcomingActivityPanel mode="appointments" />;
       case "notifications":
         return <NotificationsPanel />;
       default:

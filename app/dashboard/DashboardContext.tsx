@@ -18,6 +18,9 @@ export type PanelId =
   | "help"
   | "doza-sport-shop"
   | "doza-medical-shop"
+  | "reminders"
+  | "appointments-list"
+  | "orders"
   | "appointment"
   | "notifications";
 
