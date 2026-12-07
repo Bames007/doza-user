@@ -8,9 +8,11 @@ export interface SearchResult {
   centerName: string;
   centerType: string;
   location: { lat: number; lng: number };
-  address: string;
-  phone: string;
-  email: string;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  website?: string | null;
+  logo?: string | null; // ← NEW
   operatingHours: any;
   distance: number;
   matches: any[];

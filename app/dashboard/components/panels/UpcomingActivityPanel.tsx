@@ -53,6 +53,10 @@ const TERMINAL_ORDER_STATUSES = [
 
 const WIDGET_ITEM_LIMIT = 3; // dashboard compact mode
 
+// Keep appointments visible for 24h after their slot passes so a
+// just-booked appointment never vanishes the moment it starts.
+const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 function extractLocation(obj: any): { lat: number; lng: number } | null {
   if (!obj) return null;
   const candidates = [
@@ -149,7 +153,7 @@ export function UpcomingActivityPanel({ mode = "all" }: { mode?: Mode }) {
     }
   };
 
-  // ── Appointments ────────────────────────────────────
+  // ── Appointments (future + recent-past + tests) ─────
   const upcomingAppts = useMemo(() => {
     const merged = [
       ...centerAppts.map((a) => ({ ...a, kind: "center" as const })),
@@ -158,15 +162,22 @@ export function UpcomingActivityPanel({ mode = "all" }: { mode?: Mode }) {
     return merged
       .filter((a) => {
         if (a.status === "cancelled" || a.status === "completed") return false;
-        // Tests are pending requests — always visible until resolved
-        if (a.type === "test" || a.status === "requested") return true;
-        // Consultations: future only
-        return new Date(getApptStart(a) || 0).getTime() > now;
+        const startMs = new Date(getApptStart(a) || 0).getTime();
+        const isFuture = startMs > now;
+        const isRecentPast = startMs <= now && startMs > now - RECENT_WINDOW_MS;
+        // Tests have no startTime — createdAt is used as the anchor,
+        // and they stay visible until resolved (cancelled / completed).
+        return isFuture || isRecentPast;
       })
       .sort((a, b) => {
         const aT = new Date(getApptStart(a) || 0).getTime();
         const bT = new Date(getApptStart(b) || 0).getTime();
-        return aT - bT;
+        const aFuture = aT > now;
+        const bFuture = bT > now;
+        // Upcoming first (soonest first), then recent past (newest first)
+        if (aFuture && bFuture) return aT - bT;
+        if (!aFuture && !bFuture) return bT - aT;
+        return aFuture ? -1 : 1;
       });
   }, [centerAppts, medicAppts, now]);
 
@@ -174,20 +185,26 @@ export function UpcomingActivityPanel({ mode = "all" }: { mode?: Mode }) {
     return upcomingAppts.flatMap((a): MapPoint[] => {
       const loc = extractLocation(a);
       if (!loc) return [];
+      const isTest = a.type === "test";
       return [
         {
           id: `${a.kind}-${a.id}`,
           lat: loc.lat,
           lng: loc.lng,
-          label:
-            a.kind === "medic"
+          label: isTest
+            ? a.testName || a.centerName || "Lab test"
+            : a.kind === "medic"
               ? `Dr. ${a.medicName || "Medic"}`
               : a.centerName || "Center",
           sublabel: new Date(getApptStart(a) || 0).toLocaleString([], {
             dateStyle: "medium",
             timeStyle: "short",
           }),
-          color: a.kind === "medic" ? ("blue" as const) : ("emerald" as const),
+          color: isTest
+            ? ("amber" as const)
+            : a.kind === "medic"
+              ? ("blue" as const)
+              : ("emerald" as const),
         },
       ];
     });
@@ -261,21 +278,33 @@ export function UpcomingActivityPanel({ mode = "all" }: { mode?: Mode }) {
             Your Appointments
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            {upcomingAppts.length} upcoming
+            {upcomingAppts.length} appointment
+            {upcomingAppts.length !== 1 ? "s" : ""} (upcoming & recent)
             {apptPoints.length > 0 && " · tap a pin for details"}
           </p>
         </header>
 
         {next7.length > 0 && <WeekStrip appointments={next7} />}
 
-        {apptPoints.length > 0 && (
+        {apptPoints.length > 0 ? (
           <section className="space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 px-1 inline-flex items-center gap-1.5">
               <MapPin className="w-3 h-3" /> Locations
             </h3>
             <AppointmentsMiniMap points={apptPoints} height={220} />
           </section>
-        )}
+        ) : next7.length > 0 ? (
+          <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-4 text-center">
+            <MapPin className="w-5 h-5 text-slate-400 mx-auto mb-1.5" />
+            <p className="text-[11px] font-semibold text-slate-600">
+              {next7.length} appointment{next7.length !== 1 ? "s" : ""} without
+              location
+            </p>
+            <p className="text-[10px] text-slate-400 mt-0.5">
+              Book from the Medical Locator to see them on the map
+            </p>
+          </div>
+        ) : null}
 
         {next7.length === 0 ? (
           <EmptyBlock
@@ -289,25 +318,48 @@ export function UpcomingActivityPanel({ mode = "all" }: { mode?: Mode }) {
               const start = getApptStart(a);
               const d = new Date(start || 0);
               const isTest = a.type === "test";
+              const isPast = start ? d.getTime() <= now : false;
               return (
                 <motion.div
                   key={`${a.kind}-${a.id}`}
                   whileHover={{ y: -1 }}
                   className="bg-white border border-slate-200 rounded-2xl p-4 flex gap-3"
                 >
-                  <div className="w-12 shrink-0 flex flex-col items-center justify-center bg-emerald-50 rounded-xl border border-emerald-100 py-2">
-                    <span className="text-[9px] uppercase font-bold text-emerald-700 tracking-wider">
+                  <div
+                    className={cn(
+                      "w-12 shrink-0 flex flex-col items-center justify-center rounded-xl border py-2",
+                      isTest
+                        ? "bg-amber-50 border-amber-100"
+                        : "bg-emerald-50 border-emerald-100",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "text-[9px] uppercase font-bold tracking-wider",
+                        isTest ? "text-amber-700" : "text-emerald-700",
+                      )}
+                    >
                       {d.toLocaleString(undefined, { month: "short" })}
                     </span>
-                    <span className="text-lg font-black text-emerald-800 leading-none tabular-nums">
+                    <span
+                      className={cn(
+                        "text-lg font-black leading-none tabular-nums",
+                        isTest ? "text-amber-800" : "text-emerald-800",
+                      )}
+                    >
                       {d.getDate()}
                     </span>
-                    <span className="text-[9px] uppercase font-bold text-emerald-700/70 tracking-wider mt-0.5">
+                    <span
+                      className={cn(
+                        "text-[9px] uppercase font-bold tracking-wider mt-0.5",
+                        isTest ? "text-amber-700/70" : "text-emerald-700/70",
+                      )}
+                    >
                       {d.toLocaleString(undefined, { weekday: "short" })}
                     </span>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <span
                         className={cn(
                           "text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded",
@@ -328,6 +380,11 @@ export function UpcomingActivityPanel({ mode = "all" }: { mode?: Mode }) {
                               minute: "2-digit",
                             })}
                       </span>
+                      {isPast && !isTest && (
+                        <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
+                          Past
+                        </span>
+                      )}
                     </div>
                     <p className="text-sm font-bold text-slate-900 truncate mt-0.5">
                       {isTest
@@ -376,7 +433,6 @@ export function UpcomingActivityPanel({ mode = "all" }: { mode?: Mode }) {
           </p>
         </header>
 
-        {/* Tab switch */}
         <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl mb-4">
           <button
             onClick={() => setOrderTab("active")}
@@ -600,39 +656,57 @@ export function UpcomingActivityPanel({ mode = "all" }: { mode?: Mode }) {
         </p>
       </header>
 
-      {apptPoints.length > 0 && (
+      {/* Mini map — shown if any appointment has coordinates */}
+      {apptPoints.length > 0 ? (
         <AppointmentsMiniMap points={apptPoints.slice(0, 5)} height={180} />
-      )}
+      ) : upcomingAppts.length > 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-4 text-center">
+          <MapPin className="w-5 h-5 text-slate-400 mx-auto mb-1.5" />
+          <p className="text-[11px] font-semibold text-slate-600">
+            {upcomingAppts.length} appointment
+            {upcomingAppts.length !== 1 ? "s" : ""} without location
+          </p>
+          <p className="text-[10px] text-slate-400 mt-0.5">
+            Book from the Medical Locator to see them on the map
+          </p>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <ActivityCard
           icon={Calendar}
           title="Appointments"
-          empty="No upcoming appointments"
+          empty="No upcoming or recent appointments"
           accent="emerald"
           limit={WIDGET_ITEM_LIMIT}
           totalCount={upcomingAppts.length}
-          items={upcomingAppts.map((a) => ({
-            id: `${a.kind}-${a.id}`,
-            label:
-              a.type === "test"
-                ? a.testName || a.centerName
+          items={upcomingAppts.map((a) => {
+            const startMs = new Date(getApptStart(a) || 0).getTime();
+            const isPast = startMs <= now;
+            const isTest = a.type === "test";
+            return {
+              id: `${a.kind}-${a.id}`,
+              label: isTest
+                ? a.testName || a.centerName || "Lab test"
                 : a.kind === "medic"
                   ? `Dr. ${a.medicName || "Medic"}`
                   : a.centerName,
-            sub:
-              a.type === "test"
+              sub: isTest
                 ? `Test · ${formatRelative(a.createdAt)}`
-                : relativeTimeShort(getApptStart(a)),
-            badge: a.type === "test" ? "test" : a.kind,
-            badgeClass:
-              a.type === "test"
+                : isPast
+                  ? `${formatRelative(getApptStart(a) || "")} · ${a.kind}`
+                  : relativeTimeShort(getApptStart(a)),
+              badge: isTest ? "test" : isPast ? "past" : a.kind,
+              badgeClass: isTest
                 ? "bg-amber-50 text-amber-700"
-                : a.kind === "medic"
-                  ? "bg-blue-50 text-blue-700"
-                  : "bg-emerald-50 text-emerald-700",
-            onClick: () => setActivePanel("appointments-list"),
-          }))}
+                : isPast
+                  ? "bg-slate-100 text-slate-600"
+                  : a.kind === "medic"
+                    ? "bg-blue-50 text-blue-700"
+                    : "bg-emerald-50 text-emerald-700",
+              onClick: () => setActivePanel("appointments-list"),
+            };
+          })}
           ctaLabel="See all"
           onCta={() => setActivePanel("appointments-list")}
         />
@@ -769,7 +843,7 @@ function WeekStrip({ appointments }: { appointments: any[] }) {
   );
 }
 
-// ─── ActivityCard (with limit + trailing action) ────
+// ─── ActivityCard ─────────────────────────────────
 function ActivityCard({
   icon: Icon,
   title,
@@ -897,7 +971,7 @@ function ActivityCard({
   );
 }
 
-// ─── Empty block ─────────────────────────────────────
+// ─── Empty block ─────────────────────────────────
 function EmptyBlock({
   icon: Icon,
   title,
@@ -918,7 +992,7 @@ function EmptyBlock({
   );
 }
 
-// ─── Helpers ──────────────────────────────────────────
+// ─── Helpers ─────────────────────────────────────
 function statusStyle(status: string) {
   const s = (status || "").toLowerCase();
   if (s === "completed" || s === "delivered" || s === "picked_up")

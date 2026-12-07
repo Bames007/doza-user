@@ -81,9 +81,11 @@ interface SearchResult {
   centerName: string;
   centerType: string;
   location: { lat: number; lng: number };
-  address: string;
-  phone: string;
-  email: string;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  website?: string | null;
+  logo?: string | null;
   operatingHours: { days: string[]; opening: string; closing: string } | null;
   distance: number;
   matches: MatchItem[];
@@ -1607,7 +1609,7 @@ const ActionModal = memo(function ActionModal({
         <p className="text-sm text-emerald-900 mb-4">
           {center.centerName}
           <span className="block text-xs text-emerald-700/70 mt-0.5">
-            {center.address}
+            {center.address ?? ""}
           </span>
           {isService && center.operatingHours && (
             <span className="block text-xs text-emerald-700/70 mt-1">
@@ -1978,9 +1980,17 @@ function InfoWindowContent({
         </span>
       </div>
 
-      <h4 className="font-bold text-emerald-900 text-sm sm:text-base leading-snug tracking-tight mb-1.5 line-clamp-1">
-        {place.centerName}
-      </h4>
+      <div className="flex items-center gap-2 mb-1.5">
+        <CenterAvatar
+          name={place.centerName}
+          logo={place.logo}
+          isBeyond={isBeyond}
+          size="sm"
+        />
+        <h4 className="font-bold text-emerald-900 text-sm sm:text-base leading-snug tracking-tight line-clamp-1">
+          {place.centerName}
+        </h4>
+      </div>
 
       {isBeyond && (
         <div className="mb-2.5 flex items-center gap-1.5 bg-amber-50 text-amber-800 px-2.5 py-1.5 rounded-xl border border-amber-200">
@@ -2139,7 +2149,7 @@ function ResultCard({
       )}
       <div className="p-3.5 pl-4">
         <div className="flex items-start gap-3">
-          <div
+          {/* <div
             className={cn(
               "w-11 h-11 rounded-xl flex items-center justify-center font-black text-base shrink-0 tracking-tight",
               isActive
@@ -2150,7 +2160,13 @@ function ResultCard({
             )}
           >
             {result.centerName.charAt(0).toUpperCase()}
-          </div>
+          </div> */}
+          <CenterAvatar
+            name={result.centerName}
+            logo={result.logo}
+            isActive={isActive}
+            isBeyond={isBeyond}
+          />
           <div className="flex-1 min-w-0">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
@@ -2401,6 +2417,73 @@ function ResultCard({
         </div>
       </div>
     </motion.div>
+  );
+}
+
+/** Avatar that shows the center's logo when available, and falls back
+ *  to the first letter of the center name if the logo is missing or fails
+ *  to load. Uses `useState` so a broken image URL doesn't leave a blank box. */
+function CenterAvatar({
+  name,
+  logo,
+  isActive,
+  isBeyond,
+  size = "md",
+}: {
+  name: string;
+  logo?: string | null;
+  isActive?: boolean;
+  isBeyond?: boolean;
+  size?: "sm" | "md" | "lg";
+}) {
+  const [errored, setErrored] = useState(false);
+  const showImage = !!logo && !errored;
+  const initial = (name || "?").charAt(0).toUpperCase();
+
+  const sizeClass =
+    size === "sm"
+      ? "w-8 h-8 rounded-lg text-sm"
+      : size === "lg"
+        ? "w-14 h-14 rounded-2xl text-lg"
+        : "w-11 h-11 rounded-xl text-base";
+
+  const bgClass = isActive
+    ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/30"
+    : isBeyond
+      ? "bg-amber-100 text-amber-800"
+      : "bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm shadow-emerald-500/20";
+
+  if (showImage) {
+    return (
+      <div
+        className={cn(
+          "overflow-hidden shrink-0 ring-2 ring-white shadow-md",
+          sizeClass,
+          bgClass,
+        )}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={logo as string}
+          alt={name}
+          className="w-full h-full object-cover"
+          loading="lazy"
+          onError={() => setErrored(true)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "flex items-center justify-center font-black shrink-0 tracking-tight",
+        sizeClass,
+        bgClass,
+      )}
+    >
+      {initial}
+    </div>
   );
 }
 
