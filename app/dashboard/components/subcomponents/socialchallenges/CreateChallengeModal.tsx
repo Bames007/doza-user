@@ -61,9 +61,10 @@ export function CreateChallengeModal({
   onShareCreated,
 }: {
   onClose: () => void;
-  onSubmit: (data: FormValues) => Promise<boolean>;
-  /** Called right after successful creation, only if the user opted in. */
-  onShareCreated?: (data: FormValues) => void;
+  onSubmit: (
+    data: FormValues,
+  ) => Promise<{ id: string; [key: string]: any } | null>;
+  onShareCreated?: (created: { id: string; [key: string]: any }) => void;
 }) {
   const {
     register,
@@ -114,13 +115,28 @@ export function CreateChallengeModal({
     }
   }, [watchActivity, setValue]);
 
+  // ✅ FIX: image URL validation — surfaces inline so users know it's
+  // malformed *before* submit. Previously they typed a bad URL and the
+  // challenge silently fell back to the default activity image.
+  const imageUrlError =
+    errors.imageUrl?.message ||
+    (watchImageUrl &&
+    watchImageUrl.trim() &&
+    !/^https?:\/\//i.test(watchImageUrl.trim())
+      ? "URL must start with http:// or https://"
+      : undefined);
+
   const handleFormSubmit = async (data: FormValues) => {
     setSubmitError(null);
     try {
-      const success = await onSubmit(data);
-      if (success) {
-        if (shareAfterCreate) onShareCreated?.(data);
+      const created = await onSubmit(data);
+      if (created?.id) {
+        if (shareAfterCreate) onShareCreated?.(created);
         onClose();
+      } else {
+        setSubmitError(
+          "Challenge was created but couldn't be refreshed. Please reload.",
+        );
       }
     } catch (err) {
       if (err instanceof Error && err.message === "AUTH_REQUIRED") return;
@@ -276,7 +292,10 @@ export function CreateChallengeModal({
                   <input
                     type="number"
                     step="0.1"
-                    {...register("targetValue", { valueAsNumber: true })}
+                    {...register("targetValue", {
+                      setValueAs: (v) =>
+                        v === "" || v === null ? 0 : Number(v),
+                    })}
                     className="w-full pl-10 pr-4 py-3 text-base sm:text-sm bg-slate-50/80 border border-slate-200/80 rounded-2xl focus:bg-white focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 transition-all outline-none font-bold text-slate-900 shadow-2xs"
                     placeholder="0.0"
                   />
@@ -312,18 +331,31 @@ export function CreateChallengeModal({
               </InputField>
             </div>
 
+            {/* ✅ FIX: image URL validation. Previously errors.imageUrl
+                was rendered but zod never validated it, so bad URLs
+                silently fell back to the default image. */}
             <InputField
               label="Custom Cover Image (optional)"
-              error={errors.imageUrl?.message}
+              error={imageUrlError}
             >
               <input
-                {...register("imageUrl")}
-                className="w-full px-4 py-3 text-base sm:text-sm bg-slate-50/80 border border-slate-200/80 rounded-2xl focus:bg-white focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 transition-all outline-none font-medium text-slate-900 placeholder:text-slate-400 shadow-2xs"
-                placeholder="https://… (leave blank to auto-use activity image)"
+                {...register("imageUrl", {
+                  validate: (v) =>
+                    !v ||
+                    v.trim() === "" ||
+                    /^https?:\/\//i.test(v.trim()) ||
+                    "Use a full URL starting with http(s)://",
+                })}
+                className={cn(
+                  "w-full px-4 py-3 text-base sm:text-sm bg-slate-50/80 border rounded-2xl focus:bg-white focus:ring-4 transition-all outline-none font-medium text-slate-900 placeholder:text-slate-400 shadow-2xs",
+                  imageUrlError
+                    ? "border-rose-300 focus:border-rose-500 focus:ring-rose-500/10"
+                    : "border-slate-200/80 focus:border-emerald-500 focus:ring-emerald-500/10",
+                )}
+                placeholder="https://example.com/cover.jpg (leave blank to auto-use activity image)"
               />
             </InputField>
 
-            {/* Public toggle */}
             <div className="p-4 bg-slate-50/80 border border-slate-200/60 rounded-2xl flex items-center justify-between gap-3 shadow-2xs">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 bg-white rounded-xl border border-slate-200/60 shadow-xs flex items-center justify-center text-slate-500 shrink-0">
@@ -348,7 +380,6 @@ export function CreateChallengeModal({
               </label>
             </div>
 
-            {/* Share-after-create toggle */}
             <div className="p-4 bg-emerald-50/70 border border-emerald-200/60 rounded-2xl flex items-center justify-between gap-3 shadow-2xs">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 bg-white rounded-xl border border-emerald-200/60 shadow-xs flex items-center justify-center shrink-0">
@@ -376,7 +407,6 @@ export function CreateChallengeModal({
           </form>
         </div>
 
-        {/* FOOTER */}
         <div className="shrink-0 px-4 sm:px-7 py-3 sm:py-4 bg-white/95 backdrop-blur-md border-t border-slate-100 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4">
           {submitError && (
             <div

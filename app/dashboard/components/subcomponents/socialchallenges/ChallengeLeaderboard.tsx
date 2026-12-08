@@ -1,6 +1,6 @@
 // app/dashboard/components/subcomponents/socialchallenges/ChallengeLeaderboard.tsx
 import { motion } from "framer-motion";
-import { Medal, ArrowUpRight, Trophy } from "lucide-react";
+import { Medal, ArrowUpRight, Trophy, Flame } from "lucide-react";
 import { cn } from "@/app/utils/utils";
 
 interface LeaderboardEntry {
@@ -8,6 +8,7 @@ interface LeaderboardEntry {
   name: string;
   photo?: string;
   totalPoints: number;
+  dailyPoints?: number;
 }
 
 interface ChallengeLeaderboardProps {
@@ -29,7 +30,6 @@ const rankStyles = (idx: number) => {
   return "w-7 h-7 bg-slate-100 text-slate-600";
 };
 
-/* ─── Skeleton ─────────────────────────────────────────── */
 export function SkeletonLeaderboard() {
   return (
     <div className="h-full bg-white rounded-2xl border border-slate-200 shadow-xs flex flex-col overflow-hidden min-h-[320px] animate-pulse">
@@ -62,7 +62,6 @@ export function SkeletonLeaderboard() {
   );
 }
 
-/* ─── Main ─────────────────────────────────────────────── */
 export function ChallengeLeaderboard({
   entries,
   currentUserId,
@@ -96,7 +95,6 @@ export function ChallengeLeaderboard({
       whileHover={{ y: -2 }}
       className="relative h-full bg-white rounded-2xl border border-slate-200 shadow-xs hover:shadow-md hover:border-emerald-200/70 transition-[box-shadow,border-color] duration-300 flex flex-col overflow-hidden group/board"
     >
-      {/* Header */}
       <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-100 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0 transition-transform duration-300 group-hover/board:scale-105">
@@ -123,10 +121,10 @@ export function ChallengeLeaderboard({
         </button>
       </div>
 
-      {/* Rows */}
       <div className="flex-1 overflow-y-auto divide-y divide-slate-100 custom-emerald-scrollbar">
         {entries.map((entry, idx) => {
           const isMe = entry.uid === currentUserId;
+          const daily = entry.dailyPoints ?? 0;
           return (
             <motion.div
               key={entry.uid}
@@ -138,7 +136,6 @@ export function ChallengeLeaderboard({
                 isMe ? "bg-emerald-50/60" : "hover:bg-slate-50",
               )}
             >
-              {/* Rank badge — scales slightly when row is hovered */}
               <div className="shrink-0">
                 <div
                   className={cn(
@@ -150,7 +147,6 @@ export function ChallengeLeaderboard({
                 </div>
               </div>
 
-              {/* Avatar */}
               <div
                 className={cn(
                   "w-9 h-9 rounded-full overflow-hidden shrink-0 ring-2 transition-all duration-200 group-hover/row:ring-emerald-400",
@@ -161,13 +157,14 @@ export function ChallengeLeaderboard({
                   className="w-full h-full object-cover"
                   src={
                     entry.photo ||
-                    `https://ui-avatars.com/api/?name=${encodeURIComponent(entry.name)}&background=059669&color=fff`
+                    `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                      entry.name,
+                    )}&background=059669&color=fff`
                   }
                   alt={`${entry.name}'s avatar`}
                 />
               </div>
 
-              {/* Name + You pill */}
               <div className="flex-1 min-w-0 flex items-center gap-1.5">
                 <p
                   className={cn(
@@ -186,8 +183,12 @@ export function ChallengeLeaderboard({
                 )}
               </div>
 
-              {/* Points — nudges right on row hover */}
               <div className="text-right shrink-0 transition-transform duration-200 group-hover/row:-translate-x-0.5">
+                {daily > 0 && (
+                  <p className="inline-flex items-center gap-0.5 text-[9px] font-bold text-orange-600 bg-orange-50 border border-orange-100 px-1.5 py-0.5 rounded mb-0.5">
+                    <Flame className="w-2.5 h-2.5" />+{daily.toLocaleString()}
+                  </p>
+                )}
                 <p
                   className={cn(
                     "text-sm font-bold tabular-nums leading-none",
@@ -197,7 +198,7 @@ export function ChallengeLeaderboard({
                   {entry.totalPoints.toLocaleString()}
                 </p>
                 <p className="text-[8px] font-semibold text-slate-400 uppercase tracking-wider mt-0.5">
-                  pts
+                  total pts
                 </p>
               </div>
             </motion.div>

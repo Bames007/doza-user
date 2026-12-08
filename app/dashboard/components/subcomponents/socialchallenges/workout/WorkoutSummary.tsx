@@ -17,7 +17,6 @@ import {
 import { cn } from "@/app/utils/utils";
 import dynamic from "next/dynamic";
 import type { WorkoutSnapshot } from "@/app/dashboard/hooks/useWorkoutTracker";
-// import { WorkoutMap } from "./WorkoutMap";
 import ShareWorkoutModal from "./ShareWorkoutModal";
 import { getTrackerConfig } from "./activityTrackerConfig";
 import { getChallengeImage } from "../challengeImages";
@@ -36,7 +35,6 @@ const WorkoutMap = dynamic(
   },
 );
 
-/* ── formatters ─────────────────────────────────────────── */
 function fmtDuration(ms: number) {
   const s = Math.floor(ms / 1000);
   const h = Math.floor(s / 3600);
@@ -61,7 +59,6 @@ function fmtTime(ms: number) {
   });
 }
 
-/* ── activity → hex pair (html2canvas-safe) ─────────────── */
 const GRADIENT_HEX: Record<string, [string, string]> = {
   running: ["#10b981", "#14b8a6"],
   jogging: ["#14b8a6", "#06b6d4"],
@@ -83,9 +80,6 @@ function getAccentHex(activity: string): string {
   return from;
 }
 
-/* ──────────────────────────────────────────────────────────
-   REP SHARE CARD — Tinder portrait card w/ photo background
-   ────────────────────────────────────────────────────────── */
 const RepShareCard = forwardRef<
   HTMLDivElement,
   {
@@ -124,7 +118,6 @@ const RepShareCard = forwardRef<
       }}
       className="relative rounded-3xl overflow-hidden shadow-2xl text-white shrink-0 bg-slate-900"
     >
-      {/* Photo background */}
       <img
         data-bg
         src={backgroundImage}
@@ -133,21 +126,16 @@ const RepShareCard = forwardRef<
         className="absolute inset-0 w-full h-full object-cover"
         draggable={false}
       />
-
-      {/* Gradient tint: dark at top → activity colour at bottom */}
       <div
         className="absolute inset-0"
         style={{
           background: `linear-gradient(180deg, rgba(0,0,0,0.30) 0%, rgba(0,0,0,0.55) 45%, ${accent}ee 100%)`,
         }}
       />
-
-      {/* Decorative rings (tinder-style depth) */}
       <div className="absolute -top-32 -right-32 w-64 h-64 rounded-full border-2 border-white/15 pointer-events-none" />
       <div className="absolute -top-20 -right-20 w-44 h-44 rounded-full border-2 border-white/15 pointer-events-none" />
 
       <div className="relative h-full flex flex-col p-6">
-        {/* Header — logo.png + DOZA MEDIC */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center p-1 shadow-sm">
@@ -165,7 +153,6 @@ const RepShareCard = forwardRef<
           <div className="w-1.5 h-1.5 rounded-full bg-white/80" />
         </div>
 
-        {/* Activity icon + label */}
         <div className="flex-1 flex flex-col items-center justify-center text-center py-2">
           <Icon className="w-14 h-14 mb-3 text-white/95" strokeWidth={1.5} />
           <p className="text-white text-xs font-black uppercase tracking-[0.3em] mb-1">
@@ -178,7 +165,6 @@ const RepShareCard = forwardRef<
           )}
         </div>
 
-        {/* Big reps */}
         <div className="text-center mb-5">
           <p
             className="text-white font-black tabular-nums leading-[0.8] tracking-tighter drop-shadow-lg"
@@ -191,7 +177,6 @@ const RepShareCard = forwardRef<
           </p>
         </div>
 
-        {/* Secondary stats */}
         <div className="grid grid-cols-2 gap-2 mb-4">
           <div className="bg-white/25 backdrop-blur-sm rounded-xl px-3 py-2 border border-white/20">
             <p className="text-white/80 text-[8px] font-bold uppercase tracking-widest">
@@ -211,7 +196,6 @@ const RepShareCard = forwardRef<
           </div>
         </div>
 
-        {/* Challenge + branding footer */}
         <div className="border-t border-white/30 pt-3">
           <p className="text-white/70 text-[8px] font-bold uppercase tracking-widest mb-0.5">
             Challenge
@@ -229,19 +213,18 @@ const RepShareCard = forwardRef<
   );
 });
 
-/* ──────────────────────────────────────────────────────────
-   MAIN COMPONENT
-   ────────────────────────────────────────────────────────── */
 export function WorkoutSummary({
   session,
   challengeName,
   isSaving,
+  saveError,
   onSave,
   onDiscard,
 }: {
   session: WorkoutSnapshot;
   challengeName: string;
   isSaving: boolean;
+  saveError?: string | null;
   onSave: (session: WorkoutSnapshot, points: number) => Promise<void>;
   onDiscard: () => void;
 }) {
@@ -252,8 +235,6 @@ export function WorkoutSummary({
   const [shareImage, setShareImage] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
   const [captureError, setCaptureError] = useState<string | null>(null);
-
-  /** User-chosen selfie/photo (data URL). `null` → use activity default. */
   const [cardImage, setCardImage] = useState<string | null>(null);
 
   const config = getTrackerConfig(session.activity);
@@ -284,10 +265,8 @@ export function WorkoutSummary({
     )}, peak ${maxKmh} km/h. Logged with Doza Medic`;
   }, [isRep, reps, session, challengeName, km, maxKmh, config.repLabel]);
 
-  /* ── File picker (selfie OR upload) ────────────────────── */
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    // Reset so the same file can be picked again
     e.target.value = "";
     if (!file) return;
 
@@ -310,14 +289,12 @@ export function WorkoutSummary({
     reader.readAsDataURL(file);
   };
 
-  /* ── Capture ───────────────────────────────────────────── */
   const handleShare = async () => {
     if (!captureRef.current) return;
     setCapturing(true);
     setCaptureError(null);
 
     try {
-      // Wait for every <img> inside the capture to finish loading
       const images = Array.from(
         captureRef.current.querySelectorAll<HTMLImageElement>("img"),
       );
@@ -334,7 +311,6 @@ export function WorkoutSummary({
         ),
       );
 
-      // One extra paint tick
       await new Promise((r) => requestAnimationFrame(() => r(null)));
       await new Promise((r) => setTimeout(r, isRep ? 250 : 1200));
 
@@ -362,8 +338,7 @@ export function WorkoutSummary({
   };
 
   const handleSave = async () => {
-    const points = isRep ? reps : Math.floor(session.distanceMeters * 0.01);
-    await onSave(session, points);
+    await onSave(session, 0);
   };
 
   return (
@@ -372,7 +347,6 @@ export function WorkoutSummary({
       animate={{ opacity: 1 }}
       className="fixed inset-0 z-50 bg-slate-950 flex flex-col"
     >
-      {/* Hidden file inputs — capture="user" opens the front camera */}
       <input
         ref={cameraInputRef}
         type="file"
@@ -389,10 +363,8 @@ export function WorkoutSummary({
         className="hidden"
       />
 
-      {/* ── BODY ──────────────────────────────────────────── */}
       {isRep ? (
         <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 min-h-0 overflow-auto gap-3">
-          {/* Photo controls — outside the card, never captured */}
           <div className="flex items-center gap-2 flex-wrap justify-center">
             <button
               type="button"
@@ -506,6 +478,15 @@ export function WorkoutSummary({
           </div>
         )}
 
+        {saveError && (
+          <div className="flex items-start gap-2 bg-rose-500/15 border border-rose-500/40 rounded-xl px-3 py-2">
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+            <p className="text-[11px] text-rose-200 leading-snug">
+              {saveError}
+            </p>
+          </div>
+        )}
+
         <button
           onClick={handleShare}
           disabled={capturing}
@@ -519,6 +500,7 @@ export function WorkoutSummary({
           {capturing ? "Preparing image…" : "Share Workout"}
         </button>
 
+        {/* ✅ saveError is now ONLY above — not duplicated here */}
         <div className="flex gap-2">
           <button
             onClick={onDiscard}

@@ -1,13 +1,15 @@
+// app/types/challengeConstant.ts
+
 import { Medal, Award, Star, Diamond } from "lucide-react";
 
 export const activityOptions = [
   { value: "running", label: "Running", unit: "km", icon: "🏃" },
   { value: "jogging", label: "Jogging", unit: "km", icon: "🚶" },
   { value: "cycling", label: "Cycling", unit: "km", icon: "🚴" },
-  { value: "pushups", label: "Push-ups", unit: "count", icon: "💪" },
-  { value: "situps", label: "Sit-ups", unit: "count", icon: "🧘" },
-  { value: "squats", label: "Squats", unit: "count", icon: "🏋️" },
-  { value: "pullups", label: "Pull-ups", unit: "count", icon: "🤸" },
+  { value: "pushups", label: "Push-ups", unit: "reps", icon: "💪" }, // ✅
+  { value: "situps", label: "Sit-ups", unit: "reps", icon: "🧘" }, // ✅
+  { value: "squats", label: "Squats", unit: "reps", icon: "🏋️" }, // ✅
+  { value: "pullups", label: "Pull-ups", unit: "reps", icon: "🤸" }, // ✅
   { value: "walking", label: "Walking", unit: "steps", icon: "👟" },
   { value: "swimming", label: "Swimming", unit: "laps", icon: "🏊" },
   { value: "other", label: "Other", unit: "", icon: "⚡" },

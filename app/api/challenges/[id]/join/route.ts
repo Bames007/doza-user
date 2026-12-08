@@ -1,7 +1,10 @@
+// app/api/challenges/[id]/join/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { verifySessionCookie } from "@/app/utils/auth";
 import { adminDb } from "@/app/utils/firebaseAdmin";
 import { getProfile } from "@/app/server/getProfile";
+
+const JOIN_LIMIT = 10;
 
 export async function POST(
   req: NextRequest,
@@ -17,15 +20,17 @@ export async function POST(
 
   const { id } = await params;
 
-  // Join-limit check (must happen outside the transaction)
   const allSnap = await adminDb.ref("doza/challenges").once("value");
   const all = allSnap.val() || {};
   const joinedCount = Object.values(all).filter(
     (c: any) => c.participants && c.participants[uid],
   ).length;
-  if (joinedCount >= 10) {
+  if (joinedCount >= JOIN_LIMIT) {
     return NextResponse.json(
-      { success: false, error: "You can join up to 10 challenges" },
+      {
+        success: false,
+        error: `You can join up to ${JOIN_LIMIT} challenges`,
+      },
       { status: 400 },
     );
   }
@@ -36,7 +41,8 @@ export async function POST(
   try {
     await challengeRef.transaction((challenge) => {
       if (!challenge) throw new Error("not_found");
-      if (!challenge.isPublic) throw new Error("private");
+      // ✅ only reject when explicitly false
+      if (challenge.isPublic === false) throw new Error("private");
       if (challenge.participants?.[uid]) throw new Error("already_joined");
 
       challenge.participants = challenge.participants || {};

@@ -1,3 +1,6 @@
+// app/dashboard/components/subcomponents/socialchallenges/ChallengeDetail.tsx
+"use client";
+
 import { useState, useMemo, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useForm } from "react-hook-form";
@@ -22,6 +25,8 @@ import {
   Flame,
   Play,
   Loader2,
+  Plus,
+  AlertCircle,
 } from "lucide-react";
 import {
   LineChart,
@@ -45,13 +50,11 @@ import { UserInfo } from "@/app/dashboard/hooks/useProfile";
 import { useChallengeSharing } from "@/app/dashboard/hooks/useChallengeSharing";
 import type { WorkoutSnapshot } from "@/app/dashboard/hooks/useWorkoutTracker";
 import { ActivityWorkoutRouter } from "./workout/ActivityWorkoutRouter";
-import {
-  GPS_ACTIVITIES,
-  REP_ACTIVITIES,
-  getTrackerConfig,
-} from "./workout/activityTrackerConfig";
+import { getTrackerConfig } from "./workout/activityTrackerConfig";
 import ShareChallengeModal from "./ShareChallengesModal";
 import { WorkoutSummary } from "./workout/WorkoutSummary";
+import { ChallengeDailyBreakdown } from "./ChallengeDailyBreakdown";
+import { ChallengeProgressBars } from "./ChallengeProgressBars";
 
 const FOCUS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2";
@@ -63,8 +66,12 @@ interface Props {
   isParticipant: boolean;
   onJoin: () => void;
   onLeave: () => void;
-  onProgressUpdate: (challengeId: string, progress: number) => Promise<void>;
-  onAddComment: (challengeId: string, data: CommentForm) => Promise<void>;
+  onProgressUpdate: (
+    challengeId: string,
+    progress: number,
+    sessionId?: string,
+  ) => Promise<void>;
+  onAddComment: (challengeId: string, data: CommentForm) => Promise<boolean>;
   onDelete?: () => void;
   onClose: () => void;
 }
@@ -99,6 +106,7 @@ export function ChallengeDetail({
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [requestingGeo, setRequestingGeo] = useState(false);
+  const [manualError, setManualError] = useState<string | null>(null);
 
   const [pendingComments, setPendingComments] = useState<
     Array<{ tempId: string; data: any }>
@@ -113,13 +121,18 @@ export function ChallengeDetail({
     formState: { errors },
   } = useForm<CommentForm>({ resolver: zodResolver(commentSchema) });
 
-  const rawProgress = challenge.participants?.[user.id]?.progress;
+  const myParticipant = challenge.participants?.[user.id] as any;
+  const rawProgress = myParticipant?.progress;
   const userProgress = typeof rawProgress === "number" ? rawProgress : 0;
   const percent =
     challenge.targetValue > 0
       ? (userProgress / challenge.targetValue) * 100
       : 0;
-  const displayPoints = Math.floor(userProgress * 10);
+
+  const displayPoints = Math.floor(userProgress);
+  const isCompleted =
+    !!myParticipant?.completed || userProgress >= challenge.targetValue;
+
   const now = new Date();
   const start = new Date(challenge.startDate);
   const end = new Date(challenge.endDate);
@@ -129,14 +142,10 @@ export function ChallengeDetail({
     Math.ceil((end.getTime() - now.getTime()) / (1000 * 3600 * 24)),
   );
 
-  const isGps = (GPS_ACTIVITIES as readonly string[]).includes(
-    challenge.activity,
-  );
-  const isRep = (REP_ACTIVITIES as readonly string[]).includes(
-    challenge.activity,
-  );
-  const hasTracker = isGps || isRep;
   const trackerConfig = getTrackerConfig(challenge.activity);
+  const isGps = trackerConfig?.kind === "gps";
+  const isRep = !!trackerConfig && !isGps;
+  const hasTracker = isGps || isRep;
 
   const participants = useMemo(() => {
     const seen = new Set<string>();
@@ -189,11 +198,7 @@ export function ChallengeDetail({
   const earnedBadges = badges.filter((b) => percent >= b.threshold);
   const heroImage = getChallengeImage(challenge);
 
-  // ── Session save (handles both GPS distance and rep counts) ──
-  const handleSessionSave = async (
-    session: WorkoutSnapshot,
-    _points: number,
-  ) => {
+  const handleSessionSave = async (session: WorkoutSnapshot) => {
     setIsSaving(true);
     setSaveError(null);
     try {
@@ -201,25 +206,56 @@ export function ChallengeDetail({
 
       if (isRep) {
         addedValue = session.reps ?? 0;
-      } else {
-        addedValue = session.distanceMeters / 1000; // km
-        const unit = (challenge.targetUnit || "km").toLowerCase();
-        if (unit === "mi" || unit === "mile" || unit === "miles") {
-          addedValue *= 0.621371;
-        } else if (
-          !["km", "mi", "mile", "miles", "m", "meter", "meters"].includes(unit)
-        ) {
-          addedValue = session.activeMs / 60000;
+        if (addedValue <= 0) {
+          throw new Error(
+            "This workout recorded no reps. Complete at least one rep before saving.",
+          );
         }
+      } else if (isGps) {
+        if (session.distanceMeters <= 0) {
+          throw new Error("This workout recorded no distance.");
+        }
+        const targetUnit = (challenge.targetUnit || "km").toLowerCase();
+        if (["mi", "mile", "miles"].includes(targetUnit)) {
+          addedValue = (session.distanceMeters / 1000) * 0.621371;
+        } else if (["m", "meter", "meters"].includes(targetUnit)) {
+          addedValue = session.distanceMeters;
+        } else if (targetUnit === "steps") {
+          addedValue =
+            (session as any).steps ??
+            Math.round(session.distanceMeters / 0.762);
+        } else if (targetUnit === "laps") {
+          addedValue =
+            (session as any).laps ?? Math.round(session.distanceMeters / 25);
+        } else if (["min", "minute", "minutes"].includes(targetUnit)) {
+          addedValue = session.activeMs / 60000;
+        } else {
+          addedValue = session.distanceMeters / 1000;
+        }
+      } else {
+        throw new Error(
+          "This workout isn't trackable — use Manual Log instead.",
+        );
+      }
+
+      if (!Number.isFinite(addedValue) || addedValue <= 0) {
+        throw new Error(
+          `Nothing to save — workout recorded ${addedValue} ${challenge.targetUnit || "units"}.`,
+        );
       }
 
       const newProgress = userProgress + addedValue;
-      await onProgressUpdate(challenge.id, newProgress);
+      const sessionId = `${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+
+      await onProgressUpdate(challenge.id, newProgress, sessionId);
       setPendingSession(null);
     } catch (err) {
-      setSaveError(
-        err instanceof Error ? err.message : "Could not save session",
-      );
+      const message =
+        err instanceof Error ? err.message : "Could not save session";
+      setSaveError(message);
+      throw err;
     } finally {
       setIsSaving(false);
     }
@@ -230,7 +266,6 @@ export function ChallengeDetail({
       setLiveOpen(true);
       return;
     }
-    // GPS gate
     if (!navigator.geolocation) {
       setSaveError("Geolocation is not supported on this device.");
       return;
@@ -250,9 +285,7 @@ export function ChallengeDetail({
             );
             return;
           }
-        } catch {
-          /* Permissions API may not support geolocation — proceed */
-        }
+        } catch {}
       }
       try {
         const pos = await new Promise<GeolocationPosition>(
@@ -322,7 +355,7 @@ export function ChallengeDetail({
   };
 
   const handleShared = async (shareUrl: string, shareMethod: string) => {
-    const tempId = `temp-share-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const tempId = `temp-share-${Date.now()}`;
     const text = `Shared this challenge via ${shareMethod}`;
     setPendingComments((prev) => [
       ...prev,
@@ -367,7 +400,7 @@ export function ChallengeDetail({
   }, [liveOpen, pendingSession, showShareModal]);
 
   const startLabel = isRep
-    ? `Start ${trackerConfig.label} Session`
+    ? `Start ${trackerConfig?.label || "Rep"} Session`
     : "Start GPS Session";
 
   return (
@@ -428,9 +461,14 @@ export function ChallengeDetail({
                   </>
                 )}
               </span>
-              {isActive ? (
+              {isCompleted ? (
+                <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-700 text-white px-2.5 py-1 rounded-full shadow-md inline-flex items-center gap-1">
+                  <Trophy className="w-3 h-3" /> Completed
+                </span>
+              ) : isActive ? (
                 <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-500 text-white px-2.5 py-1 rounded-full shadow-md inline-flex items-center gap-1">
-                  <Flame className="w-3 h-3" /> {daysLeft}d left
+                  <Flame className="w-3 h-3" />{" "}
+                  {daysLeft === 0 ? "Ends today" : `${daysLeft}d left`}
                 </span>
               ) : (
                 <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-800 text-white px-2.5 py-1 rounded-full shadow-md">
@@ -526,6 +564,23 @@ export function ChallengeDetail({
                 </p>
               </section>
 
+              {saveError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 text-[11px] font-semibold text-rose-700"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span className="flex-1">{saveError}</span>
+                  <button
+                    onClick={() => setSaveError(null)}
+                    aria-label="Dismiss"
+                    className="shrink-0 text-rose-400 hover:text-rose-700"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+
               {/* Target + Progress */}
               <div className="bg-emerald-600 text-white rounded-2xl p-5 space-y-4">
                 <div className="flex items-center justify-between pb-3 border-b border-white/20">
@@ -567,7 +622,12 @@ export function ChallengeDetail({
                       />
                     </div>
 
-                    {hasTracker && (
+                    {isCompleted ? (
+                      <div className="w-full min-h-12 bg-white/20 border-2 border-white/40 text-white text-[11px] font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2">
+                        <Trophy className="w-4 h-4" />
+                        Challenge Complete — Well Done!
+                      </div>
+                    ) : hasTracker ? (
                       <button
                         onClick={handleStartTracker}
                         disabled={requestingGeo}
@@ -588,10 +648,29 @@ export function ChallengeDetail({
                           </>
                         )}
                       </button>
+                    ) : (
+                      <button
+                        onClick={() => setShowProgressInput(true)}
+                        className={cn(
+                          "w-full min-h-12 bg-white text-emerald-700 text-[11px] font-black uppercase tracking-wider rounded-xl hover:bg-emerald-50 transition-all active:scale-95 flex items-center justify-center gap-2 shadow-lg shadow-emerald-900/20",
+                          FOCUS,
+                        )}
+                      >
+                        <Plus className="w-4 h-4" /> Log Progress Manually
+                      </button>
                     )}
                   </div>
                 )}
               </div>
+
+              {/* ✅ NEW: Daily breakdown */}
+              {isParticipant && (
+                <ChallengeDailyBreakdown
+                  progressHistory={myParticipant?.progressHistory}
+                  dailyProgress={myParticipant?.dailyProgress}
+                  targetUnit={challenge.targetUnit}
+                />
+              )}
 
               {/* Badges */}
               {isParticipant && (
@@ -682,7 +761,7 @@ export function ChallengeDetail({
               {isParticipant && (
                 <div className="space-y-2">
                   <h3 className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest flex items-center gap-1.5">
-                    <BarChart3 className="w-3.5 h-3.5" /> 7‑Day Performance
+                    <BarChart3 className="w-3.5 h-3.5" /> Cumulative Progress
                   </h3>
                   {chartData.length > 1 ? (
                     <div className="h-44 w-full bg-white p-3 rounded-xl border border-emerald-100">
@@ -745,55 +824,24 @@ export function ChallengeDetail({
                 </div>
               )}
 
-              {/* Participants */}
+              {/* ✅ NEW: Leaderboard bar chart (replaces plain "Challengers" list) */}
               <div className="space-y-2">
                 <h3 className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5" /> Challengers (
                   {participants.length})
                 </h3>
-                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1 custom-emerald-scrollbar">
-                  {participants.map((p) => {
-                    const pct = challenge.targetValue
-                      ? (Number(p.progress || 0) / challenge.targetValue) * 100
-                      : 0;
-                    return (
-                      <div
-                        key={p.uid}
-                        className="flex items-center gap-3 p-2.5 bg-white rounded-xl border border-emerald-100"
-                      >
-                        {p.photo ? (
-                          <img
-                            src={p.photo}
-                            alt={p.name}
-                            className="w-8 h-8 rounded-full object-cover ring-2 ring-emerald-200 shrink-0"
-                          />
-                        ) : (
-                          <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs font-bold shrink-0">
-                            {p.name?.charAt(0)}
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs font-semibold text-emerald-900 truncate">
-                            {p.name}
-                          </p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <div className="flex-1 h-1.5 bg-emerald-100 rounded-full overflow-hidden">
-                              <div
-                                className="bg-emerald-500 h-full rounded-full transition-all duration-500"
-                                style={{ width: `${Math.min(100, pct)}%` }}
-                              />
-                            </div>
-                            <span className="text-[10px] font-bold text-emerald-700 whitespace-nowrap tabular-nums">
-                              {typeof p.progress === "number"
-                                ? `${p.progress.toFixed(1)}/${challenge.targetValue}`
-                                : "multi"}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <ChallengeProgressBars
+                  participants={participants.map((p) => ({
+                    uid: p.uid,
+                    name: p.name,
+                    photo: p.photo,
+                    progress: typeof p.progress === "number" ? p.progress : 0,
+                    completed: (p as any).completed,
+                  }))}
+                  targetValue={challenge.targetValue}
+                  targetUnit={challenge.targetUnit}
+                  currentUserId={user.id}
+                />
               </div>
 
               {/* Comments */}
@@ -881,17 +929,6 @@ export function ChallengeDetail({
                             <p className="text-xs text-emerald-900/80 leading-relaxed">
                               {c.text}
                             </p>
-                            {isShare && c.shareUrl && (
-                              <a
-                                href={c.shareUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-white border border-emerald-200 px-2 py-1 rounded-lg hover:bg-emerald-50 transition-colors truncate max-w-full"
-                              >
-                                <Share2 className="w-2.5 h-2.5 shrink-0" />
-                                <span className="truncate">{c.shareUrl}</span>
-                              </a>
-                            )}
                             {c.pending && (
                               <span className="text-[10px] text-emerald-600/60 font-medium mt-1 inline-block">
                                 sending…
@@ -915,9 +952,7 @@ export function ChallengeDetail({
                   <button
                     disabled
                     title="Edit coming soon"
-                    className={cn(
-                      "flex-1 min-h-11 bg-emerald-50 text-emerald-400 text-[11px] font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-1.5 border border-emerald-200 cursor-not-allowed",
-                    )}
+                    className="flex-1 min-h-11 bg-emerald-50 text-emerald-400 text-[11px] font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-1.5 border border-emerald-200 cursor-not-allowed"
                   >
                     <Edit3 className="w-3.5 h-3.5" /> Edit
                   </button>
@@ -1012,7 +1047,7 @@ export function ChallengeDetail({
         </AnimatePresence>
       </motion.div>
 
-      {/* LIVE WORKOUT ROUTER (GPS or REPS) */}
+      {/* Live workout overlay */}
       {liveOpen && (
         <ActivityWorkoutRouter
           activity={challenge.activity}
@@ -1032,10 +1067,150 @@ export function ChallengeDetail({
           session={pendingSession}
           challengeName={challenge.name}
           isSaving={isSaving}
+          saveError={saveError}
           onSave={handleSessionSave}
-          onDiscard={() => setPendingSession(null)}
+          onDiscard={() => {
+            setPendingSession(null);
+            setSaveError(null);
+          }}
         />
       )}
+
+      {/* Manual progress modal */}
+      <AnimatePresence>
+        {showProgressInput && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-sm flex items-end sm:items-center justify-center sm:p-4"
+            onClick={() => {
+              if (!isSaving) {
+                setShowProgressInput(false);
+                setProgressValue(0);
+                setManualError(null);
+              }
+            }}
+          >
+            <motion.div
+              initial={{ y: "10%", opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: "10%", opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-t-[24px] sm:rounded-[24px] w-full max-w-sm p-5 space-y-4"
+            >
+              <div>
+                <h3 className="text-base font-black text-slate-900">
+                  Log Progress
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Add what you just completed to your challenge progress.
+                </p>
+              </div>
+
+              <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-3 space-y-1">
+                <div className="flex justify-between text-[11px] font-semibold">
+                  <span className="text-emerald-700">Current</span>
+                  <span className="text-emerald-900 tabular-nums">
+                    {userProgress.toFixed(2)} / {challenge.targetValue}{" "}
+                    {challenge.targetUnit}
+                  </span>
+                </div>
+                <div className="flex justify-between text-[11px] font-bold">
+                  <span className="text-emerald-700">After adding</span>
+                  <span className="text-emerald-900 tabular-nums">
+                    {(userProgress + progressValue).toFixed(2)} /{" "}
+                    {challenge.targetValue} {challenge.targetUnit}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                  Add ({challenge.targetUnit || "units"})
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={progressValue || ""}
+                  onChange={(e) => {
+                    setProgressValue(Number(e.target.value) || 0);
+                    setManualError(null);
+                  }}
+                  placeholder="0"
+                  autoFocus
+                  className="w-full min-h-12 px-4 bg-slate-50 border border-slate-200 rounded-xl text-lg font-bold text-slate-900 focus:bg-white focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 outline-none tabular-nums"
+                />
+              </div>
+
+              {manualError && (
+                <div className="flex items-start gap-2 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                  <p className="text-[11px] text-rose-700 font-semibold leading-snug">
+                    {manualError}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                <button
+                  onClick={() => {
+                    setShowProgressInput(false);
+                    setProgressValue(0);
+                    setManualError(null);
+                  }}
+                  disabled={isSaving}
+                  className="flex-1 min-h-11 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-black uppercase tracking-wider rounded-xl disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={async () => {
+                    if (progressValue <= 0) {
+                      setManualError("Enter a value greater than 0.");
+                      return;
+                    }
+                    setManualError(null);
+                    setIsSaving(true);
+                    try {
+                      const sessionId = `${Date.now()}-${Math.random()
+                        .toString(36)
+                        .slice(2, 8)}`;
+                      await onProgressUpdate(
+                        challenge.id,
+                        userProgress + progressValue,
+                        sessionId,
+                      );
+                      setShowProgressInput(false);
+                      setProgressValue(0);
+                    } catch (err) {
+                      setManualError(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not log progress",
+                      );
+                    } finally {
+                      setIsSaving(false);
+                    }
+                  }}
+                  disabled={isSaving || progressValue <= 0}
+                  className="flex-1 min-h-11 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black uppercase tracking-wider rounded-xl disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                >
+                  {isSaving ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Saving…
+                    </>
+                  ) : (
+                    "Save"
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {showShareModal && (
@@ -1054,26 +1229,6 @@ export function ChallengeDetail({
             onShared={handleShared}
             onClose={() => setShowShareModal(false)}
           />
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {saveError && (
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 20 }}
-            className="fixed bottom-6 left-4 right-4 sm:left-auto sm:right-6 sm:max-w-sm z-[70] bg-rose-600 text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-2xl flex items-center justify-between gap-3"
-          >
-            <span>{saveError}</span>
-            <button
-              onClick={() => setSaveError(null)}
-              className="opacity-80 hover:opacity-100"
-              aria-label="Dismiss"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </motion.div>
         )}
       </AnimatePresence>
     </>

@@ -1,3 +1,4 @@
+// app/dashboard/hooks/useChallengeMutations.ts
 "use client";
 
 import { useState } from "react";
@@ -8,7 +9,6 @@ import { authPost } from "@/app/utils/client-auth";
 import { challengeSchema, commentSchema } from "@/app/types/schemas";
 import { UserInfo } from "./useProfile";
 
-// Fuzzy invalidate every SWR key that starts with /api/challenges.
 function invalidateChallenges() {
   return mutate(
     (key) => {
@@ -26,7 +26,6 @@ function invalidateChallenges() {
 
 export function useChallengeMutations(user: UserInfo | null) {
   const [joinCode, setJoinCode] = useState("");
-  const [selectedImage, setSelectedImage] = useState("");
 
   const challengeForm = useForm({
     resolver: zodResolver(challengeSchema),
@@ -48,105 +47,94 @@ export function useChallengeMutations(user: UserInfo | null) {
     resolver: zodResolver(commentSchema),
   });
 
-  const handleCreateChallenge = async (data: any) => {
+  // ─── Create ──────────────────────────────────────────────
+  // ✅ FIX: imageUrl now comes from the form (data.imageUrl), not a
+  // dead `selectedImage` state that was always "". Returns the created
+  // challenge so the modal can share it, not just a boolean.
+  const handleCreateChallenge = async (
+    data: any,
+  ): Promise<{ id: string; [key: string]: any } | null> => {
     const payload = {
       ...data,
-      imageUrl: selectedImage || undefined,
+      imageUrl: data.imageUrl?.trim() || undefined,
       creatorName: user?.fullName || "Anonymous",
       creatorPhoto: user?.avatar || null,
     };
-    // authPost throws ApiError on 4xx/5xx — the caller (modal) handles it.
-    await authPost("/api/challenges", payload);
+    const result = await authPost("/api/challenges", payload);
+    await invalidateChallenges();
+    return result?.data ?? null;
+  };
+
+  // ─── Join (public) or Request (private) ───────────────────
+  // ✅ FIX: returns boolean so the panel can chain `refetchLeaderboard`.
+  // Never calls alert() — throws so the caller can display a toast.
+  const handleJoin = async (
+    challengeId: string,
+    isPublic: boolean,
+  ): Promise<boolean> => {
+    const endpoint = isPublic
+      ? `/api/challenges/${challengeId}/join`
+      : `/api/challenges/${challengeId}/request`;
+    await authPost(endpoint, {}); // ← identity from session, not body
     await invalidateChallenges();
     return true;
   };
 
-  const handleJoin = async (challengeId: string, isPublic: boolean) => {
-    const endpoint = isPublic
-      ? `/api/challenges/${challengeId}/join`
-      : `/api/challenges/${challengeId}/request`;
-    const result = await authPost(endpoint, {
-      userName: user?.fullName || "Anonymous",
-      userPhoto: user?.avatar || null,
-    });
-    if (result.success) {
-      await invalidateChallenges();
-    } else {
-      alert("Error: " + (result.error || "Failed to join"));
-    }
-  };
-
+  // ─── Join by code ────────────────────────────────────────
+  // ✅ FIX: throws on failure so JoinCodeModal's catch() shows the message.
   const handleJoinByCode = async (): Promise<boolean> => {
-    if (!joinCode.trim()) return false;
-    try {
-      const result = await authPost("/api/challenges/join-by-code", {
-        code: joinCode,
-      });
-      if (result.success) {
-        await invalidateChallenges();
-        setJoinCode("");
-        return true;
-      }
-      alert("Error: " + (result.error || "Invalid code"));
-      return false;
-    } catch {
-      alert("Failed to join by code");
-      return false;
-    }
+    const code = joinCode.trim().toUpperCase();
+    if (!code) throw new Error("Enter a valid invite code");
+
+    await authPost("/api/challenges/join-by-code", { code });
+    await invalidateChallenges();
+    setJoinCode("");
+    return true;
   };
 
-  const handleLeave = async (challengeId: string) => {
-    if (!confirm("Are you sure you want to leave this challenge?")) return;
-    const result = await authPost(`/api/challenges/${challengeId}/leave`, {});
-    if (result.success) {
-      await invalidateChallenges();
-    } else {
-      alert("Error: " + result.error);
-    }
+  const handleLeave = async (challengeId: string): Promise<boolean> => {
+    await authPost(`/api/challenges/${challengeId}/leave`, {});
+    await invalidateChallenges();
+    return true;
   };
 
-  const handleApprove = async (challengeId: string, userId: string) => {
-    const result = await authPost(`/api/challenges/${challengeId}/approve`, {
-      userId,
-    });
-    if (result.success) {
-      await invalidateChallenges();
-    } else {
-      alert("Error: " + result.error);
-    }
+  const handleApprove = async (
+    challengeId: string,
+    userId: string,
+  ): Promise<boolean> => {
+    await authPost(`/api/challenges/${challengeId}/approve`, { userId });
+    await invalidateChallenges();
+    return true;
   };
 
+  // ─── Progress update ─────────────────────────────────────
+  // ✅ FIX: sessionId passed through so the server can dedupe award points.
+  // Returns boolean so panel can chain refetchLeaderboard.
   const handleProgressUpdate = async (
     challengeId: string,
     progress: number,
-  ) => {
-    const result = await authPost(`/api/challenges/${challengeId}/progress`, {
+    sessionId?: string,
+  ): Promise<boolean> => {
+    await authPost(`/api/challenges/${challengeId}/progress`, {
       progress,
+      ...(sessionId ? { sessionId } : {}),
     });
-    if (result.success) {
-      await invalidateChallenges();
-    } else {
-      alert("Error: " + (result.error || "Failed to update progress"));
-    }
+    await invalidateChallenges();
+    return true;
   };
 
-  const handleAddComment = async (challengeId: string, data: any) => {
-    const result = await authPost(
-      `/api/challenges/${challengeId}/comments`,
-      data,
-    );
-    if (result.success) {
-      await invalidateChallenges();
-    } else {
-      alert("Error: " + (result.error || "Failed to add comment"));
-    }
+  const handleAddComment = async (
+    challengeId: string,
+    data: any,
+  ): Promise<boolean> => {
+    await authPost(`/api/challenges/${challengeId}/comments`, data);
+    await invalidateChallenges();
+    return true;
   };
 
   return {
     joinCode,
     setJoinCode,
-    selectedImage,
-    setSelectedImage,
     challengeForm,
     commentForm,
     handleCreateChallenge,

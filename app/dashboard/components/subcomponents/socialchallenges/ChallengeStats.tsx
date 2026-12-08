@@ -7,6 +7,7 @@ import {
   Trophy,
   Users,
   MedalIcon,
+  TrendingUp,
 } from "lucide-react";
 import { cn } from "@/app/utils/utils";
 import { SkeletonStatCard } from "./SkeletonCard";
@@ -15,7 +16,13 @@ import { UserInfo } from "@/app/dashboard/hooks/useProfile";
 const statCards = [
   {
     icon: Target,
-    label: "Points",
+    label: "Today",
+    color: "text-orange-600",
+    bg: "bg-orange-50/70",
+  },
+  {
+    icon: TrendingUp,
+    label: "Total",
     color: "text-emerald-600",
     bg: "bg-emerald-50/70",
   },
@@ -128,9 +135,9 @@ export function ChallengeStats({
           {statCards.map((stat, i) => {
             const value =
               i === 0
-                ? stats?.points
+                ? stats?.todayPoints
                 : i === 1
-                  ? stats?.ongoing
+                  ? stats?.points
                   : i === 2
                     ? stats?.created
                     : stats?.joined;

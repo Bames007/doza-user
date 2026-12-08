@@ -1,7 +1,8 @@
+// app/dashboard/components/subcomponents/socialchallenges/JoinCodeModal.tsx
 import { motion } from "framer-motion";
 import { cn } from "@/app/utils/utils";
 import { bebasNeue } from "@/app/constants";
-import { Lock, ArrowRight } from "lucide-react";
+import { Lock, ArrowRight, Loader2, AlertCircle } from "lucide-react";
 import { useState } from "react";
 
 export function JoinCodeModal({
@@ -16,13 +17,35 @@ export function JoinCodeModal({
   onClose: () => void;
 }) {
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleJoinSubmit = async () => {
+    setError(null);
+    if (!code.trim()) {
+      setError("Enter an invite code");
+      return;
+    }
     setLoading(true);
     try {
-      await onJoin();
+      const ok = await onJoin();
+      if (ok) {
+        onClose();
+      } else {
+        setError("That code didn't match any challenge. Check and try again.");
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Couldn't join. Please try again.",
+      );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleJoinSubmit();
     }
   };
 
@@ -42,9 +65,8 @@ export function JoinCodeModal({
         className="bg-white rounded-[24px] max-w-sm w-full p-6 shadow-[0_20px_50px_-12px_rgba(15,23,42,0.15)] border border-slate-200/60"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Dynamic Context Header */}
         <div className="flex flex-col items-center text-center mb-5">
-          <div className="w-12 h-12 bg-amber-50 rounded-2xl border border-amber-100/50 flex items-center justify-center shadow-3xs text-amber-600 mb-3">
+          <div className="w-12 h-12 bg-amber-50 rounded-2xl border border-amber-100/50 flex items-center justify-center shadow-sm text-amber-600 mb-3">
             <Lock className="w-5 h-5 stroke-[2.5]" />
           </div>
           <h2
@@ -60,32 +82,57 @@ export function JoinCodeModal({
           </p>
         </div>
 
-        {/* Input Controller Frame */}
-        <div className="relative mb-4 group">
+        <div className="relative mb-3">
           <input
             type="text"
             value={code}
-            onChange={(e) => onCodeChange(e.target.value)}
+            onChange={(e) => {
+              onCodeChange(e.target.value.toUpperCase());
+              if (error) setError(null);
+            }}
+            onKeyDown={handleKeyDown}
             placeholder="CHALLENGE-CODE"
-            className="w-full px-4 py-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:border-amber-500 focus:ring-4 focus:ring-amber-500/5 transition-all outline-none font-black uppercase tracking-widest text-center text-slate-800 placeholder:text-slate-300 placeholder:font-semibold"
+            autoFocus
+            className={cn(
+              "w-full min-h-12 px-4 py-3 text-sm bg-slate-50 border rounded-xl focus:bg-white focus:ring-4 transition-all outline-none font-black uppercase tracking-widest text-center text-slate-800 placeholder:text-slate-300 placeholder:font-semibold",
+              error
+                ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/10"
+                : "border-slate-200 focus:border-amber-500 focus:ring-amber-500/5",
+            )}
           />
         </div>
 
-        {/* Action Panel Button Split */}
+        {error && (
+          <div
+            role="alert"
+            className="mb-3 flex items-start gap-2 text-[11px] font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2.5"
+          >
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            <span className="flex-1">{error}</span>
+          </div>
+        )}
+
         <div className="flex gap-2.5">
           <button
             onClick={onClose}
-            className="flex-1 py-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 hover:text-slate-700 rounded-xl hover:bg-slate-100 transition-colors"
+            disabled={loading}
+            className="flex-1 min-h-11 text-[11px] font-bold uppercase tracking-wider text-slate-500 hover:text-slate-700 rounded-xl hover:bg-slate-100 transition-colors disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             onClick={handleJoinSubmit}
             disabled={loading || !code.trim()}
-            className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all shadow-sm active:scale-98"
+            className="flex-1 min-h-11 flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white rounded-xl text-[11px] font-bold uppercase tracking-wider transition-all shadow-sm active:scale-[0.98]"
           >
-            <span>Join Challenge</span>
-            <ArrowRight className="w-3 h-3 stroke-[2.5]" />
+            {loading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <>
+                <span>Join Challenge</span>
+                <ArrowRight className="w-3.5 h-3.5 stroke-[2.5]" />
+              </>
+            )}
           </button>
         </div>
       </motion.div>

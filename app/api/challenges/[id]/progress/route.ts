@@ -1,3 +1,4 @@
+// app/api/challenges/[id]/progress/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { verifySessionCookie } from "@/app/utils/auth";
 import { adminDb } from "@/app/utils/firebaseAdmin";
@@ -7,7 +8,10 @@ import { awardPoints, awardPointsOnce } from "@/app/server/awardPoints";
 
 const progressSchema = z.object({
   progress: z.number().min(0).max(100000),
+  sessionId: z.string().optional(),
 });
+
+const MAX_DELTA_PER_CALL = 500;
 
 export async function POST(
   request: NextRequest,
@@ -33,7 +37,7 @@ export async function POST(
       );
     }
 
-    const { progress } = parseResult.data;
+    const { progress, sessionId } = parseResult.data;
     const challengeRef = adminDb.ref(`doza/challenges/${id}`);
     const snapshot = await challengeRef.once("value");
     const challenge = snapshot.val();
@@ -63,19 +67,58 @@ export async function POST(
       );
     }
 
-    if (progress > challenge.targetValue * 2) {
+    const oldProgress = challenge.participants[uid].progress || 0;
+    const progressIncrease = progress - oldProgress;
+
+    if (progressIncrease > MAX_DELTA_PER_CALL) {
+      logger.warn(
+        { uid, challengeId: id, oldProgress, progress },
+        "Progress delta exceeds cap",
+      );
       return NextResponse.json(
-        { success: false, error: "Progress exceeds allowed range" },
+        { success: false, error: "Progress increase is too large" },
         { status: 400 },
       );
     }
 
-    const oldProgress = challenge.participants[uid].progress || 0;
-    const progressIncrease = progress - oldProgress;
+    if (progressIncrease <= 0) {
+      logger.warn(
+        {
+          uid,
+          challengeId: id,
+          oldProgress,
+          newProgress: progress,
+          reason: "progressIncrease <= 0",
+        },
+        "Progress POST was a no-op",
+      );
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "No progress was recorded. If this was a rep workout, make sure you completed at least one rep before saving.",
+        },
+        { status: 400 },
+      );
+    }
 
-    await challengeRef.update({ [`participants/${uid}/progress`]: progress });
+    const today = new Date().toISOString().split("T")[0];
+    const prevDaily = challenge.participants[uid].dailyProgress?.[today] ?? 0;
+    await challengeRef.update({
+      [`participants/${uid}/progress`]: progress,
+      [`participants/${uid}/progressHistory/${today}`]: progress,
+      [`participants/${uid}/dailyProgress/${today}`]:
+        prevDaily + progressIncrease,
+    });
 
-    if (progressIncrease > 0) {
+    if (sessionId) {
+      await awardPointsOnce(
+        uid,
+        Math.floor(progressIncrease),
+        "session_progress",
+        `${id}:${sessionId}`,
+      );
+    } else {
       await awardPoints(
         uid,
         Math.floor(progressIncrease),
@@ -96,6 +139,7 @@ export async function POST(
       uid,
       challengeId: id,
       progress,
+      sessionId,
       message: "Progress updated",
     });
     return NextResponse.json({ success: true });

@@ -1,13 +1,13 @@
+// app/dashboard/hooks/useChallenge.ts
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
-import useSWR from "swr";
+import useSWR, { mutate } from "swr";
 import { authFetcher } from "@/app/utils/client-auth";
 import { badges } from "@/app/types/challengeConstant";
 import type { Challenge } from "@/app/types/challengetype";
 import type { UserInfo } from "@/app/dashboard/hooks/useProfile";
 
-// ─── sessionStorage helpers ─────────────────────────────
 function ssGet(key: string): string | null {
   if (typeof window === "undefined") return null;
   try {
@@ -26,7 +26,7 @@ function ssSet(key: string, value: string) {
 const SWR_CHALLENGE_CONFIG = {
   revalidateOnFocus: false,
   revalidateOnReconnect: true,
-  dedupingInterval: 60_000,
+  dedupingInterval: 5_000,
   keepPreviousData: true,
   revalidateIfStale: false,
   errorRetryCount: 1,
@@ -36,7 +36,6 @@ type ChallengeTab = "my" | "discover" | "requests";
 const VALID_TABS: ChallengeTab[] = ["my", "discover", "requests"];
 
 export function useChallenges(user: UserInfo | null) {
-  // ─── Persisted: activeTab ─────────────────────────────
   const [activeTab, setActiveTab] = useState<ChallengeTab>(() => {
     const v = ssGet("challenges:activeTab");
     return VALID_TABS.includes(v as ChallengeTab)
@@ -47,7 +46,6 @@ export function useChallenges(user: UserInfo | null) {
     ssSet("challenges:activeTab", activeTab);
   }, [activeTab]);
 
-  // ─── Persisted: selectedActivity ──────────────────────
   const [selectedActivity, setSelectedActivity] = useState<string>(
     () => ssGet("challenges:activity") || "",
   );
@@ -55,7 +53,6 @@ export function useChallenges(user: UserInfo | null) {
     ssSet("challenges:activity", selectedActivity);
   }, [selectedActivity]);
 
-  // ─── Persisted: monthFilter ───────────────────────────
   const [monthFilter, setMonthFilter] = useState<string>(
     () => ssGet("challenges:month") || "all",
   );
@@ -63,7 +60,6 @@ export function useChallenges(user: UserInfo | null) {
     ssSet("challenges:month", monthFilter);
   }, [monthFilter]);
 
-  // ─── Ephemeral ────────────────────────────────────────
   const [search, setSearch] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showJoinCodeModal, setShowJoinCodeModal] = useState(false);
@@ -71,9 +67,6 @@ export function useChallenges(user: UserInfo | null) {
   const [selectedChallenge, setSelectedChallenge] = useState<Challenge | null>(
     null,
   );
-
-  // NOTE: debounce was removed. The panel input debounces; adding a second
-  // debounce here created 650ms latency. Use `search` directly.
 
   const { data: myChallengesData, isLoading: myLoading } = useSWR(
     "/api/challenges?type=my",
@@ -93,7 +86,21 @@ export function useChallenges(user: UserInfo | null) {
     SWR_CHALLENGE_CONFIG,
   );
 
-  // ─── Derived data ─────────────────────────────────────
+  const refetchLeaderboard = async () => {
+    await mutate(
+      (key) => {
+        if (typeof key === "string") return key.startsWith("/api/challenges");
+        if (Array.isArray(key))
+          return (
+            typeof key[0] === "string" && key[0].startsWith("/api/challenges")
+          );
+        return false;
+      },
+      undefined,
+      { revalidate: true },
+    );
+  };
+
   const myChallenges: Challenge[] = myChallengesData?.success
     ? myChallengesData.data.filter(
         (c: Challenge) =>
@@ -108,20 +115,13 @@ export function useChallenges(user: UserInfo | null) {
 
   const pendingRequests: any[] = requestsData?.success ? requestsData.data : [];
 
-  // Stable `now` — computed once per mount. Ongoing/ended classification
-  // only needs to be correct when the panel opens.
   const now = useMemo(() => new Date(), []);
 
   const filteredChallenges = useMemo(() => {
     let source: Challenge[] = [];
-
-    if (activeTab === "discover") {
-      source = discoverChallenges;
-    } else if (activeTab === "my") {
-      source = myChallenges;
-    } else {
-      return { ongoing: [], ended: [] };
-    }
+    if (activeTab === "discover") source = discoverChallenges;
+    else if (activeTab === "my") source = myChallenges;
+    else return { ongoing: [], ended: [] };
 
     let filtered = [...source];
 
@@ -155,9 +155,11 @@ export function useChallenges(user: UserInfo | null) {
         created: 0,
         ongoing: 0,
         points: 0,
+        todayPoints: 0,
         badges: [] as string[],
       };
 
+    const today = new Date().toISOString().split("T")[0];
     const joined = myChallenges.filter((c) => c.participants?.[user.id]).length;
     const created = myChallenges.filter((c) => c.creatorId === user.id).length;
     const ongoing = myChallenges.filter(
@@ -165,11 +167,32 @@ export function useChallenges(user: UserInfo | null) {
     ).length;
 
     let points = 0;
+    let todayPoints = 0;
     const allProgress: number[] = [];
     myChallenges.forEach((c) => {
-      const p = c.participants?.[user.id]?.progress || 0;
-      points += typeof p === "number" ? p * 10 : 0;
-      if (typeof p === "number") allProgress.push((p / c.targetValue) * 100);
+      const p = c.participants?.[user.id] as any;
+      if (!p) return;
+      const prog = typeof p.progress === "number" ? p.progress : 0;
+      points += prog;
+      if (c.targetValue > 0) allProgress.push((prog / c.targetValue) * 100);
+
+      // Today's contribution — prefer dailyProgress, fall back to history
+      if (p.dailyProgress?.[today] !== undefined) {
+        todayPoints += Number(p.dailyProgress[today]) || 0;
+      } else if (p.progressHistory?.[today] !== undefined) {
+        const hist = p.progressHistory;
+        const sorted = Object.keys(hist).sort();
+        const idx = sorted.indexOf(today);
+        if (idx <= 0) {
+          todayPoints += Number(hist[today]) || 0;
+        } else {
+          const prev = sorted[idx - 1];
+          todayPoints += Math.max(
+            0,
+            (Number(hist[today]) || 0) - (Number(hist[prev]) || 0),
+          );
+        }
+      }
     });
 
     const maxPercent = Math.max(...allProgress, 0);
@@ -177,13 +200,28 @@ export function useChallenges(user: UserInfo | null) {
       .filter((b) => maxPercent >= b.threshold)
       .map((b) => b.name);
 
-    return { joined, created, ongoing, points, badges: earnedBadges };
+    return {
+      joined,
+      created,
+      ongoing,
+      points: Math.floor(points),
+      todayPoints: Math.floor(todayPoints),
+      badges: earnedBadges,
+    };
   }, [myChallenges, user, now]);
 
   const leaderboard = useMemo(() => {
+    const today = new Date().toISOString().split("T")[0];
+
     const userMap = new Map<
       string,
-      { uid: string; name: string; photo?: string; totalPoints: number }
+      {
+        uid: string;
+        name: string;
+        photo?: string;
+        totalPoints: number;
+        dailyPoints: number;
+      }
     >();
 
     if (user) {
@@ -192,30 +230,49 @@ export function useChallenges(user: UserInfo | null) {
         name: user.fullName || "You",
         photo: user.avatar || undefined,
         totalPoints: 0,
+        dailyPoints: 0,
       });
     }
 
-    const allForLeaderboard = [...discoverChallenges, ...myChallenges];
+    const all = [...discoverChallenges, ...myChallenges];
     const seen = new Set<string>();
-    const unique = allForLeaderboard.filter((c) => {
+    const unique = all.filter((c) => {
       if (seen.has(c.id)) return false;
       seen.add(c.id);
       return true;
     });
 
+    const computeDaily = (p: any): number => {
+      if (p?.dailyProgress?.[today] !== undefined) {
+        return Number(p.dailyProgress[today]) || 0;
+      }
+      const hist = p?.progressHistory;
+      if (!hist?.[today]) return 0;
+      const sorted = Object.keys(hist).sort();
+      const idx = sorted.indexOf(today);
+      if (idx <= 0) return Number(hist[today]) || 0;
+      const prev = sorted[idx - 1];
+      return Math.max(
+        0,
+        (Number(hist[today]) || 0) - (Number(hist[prev]) || 0),
+      );
+    };
+
     unique.forEach((challenge) => {
       Object.entries(challenge.participants || {}).forEach(([uid, p]) => {
         const progress = typeof p.progress === "number" ? p.progress : 0;
-        const points = progress * 10;
+        const daily = computeDaily(p);
         const existing = userMap.get(uid);
         if (existing) {
-          existing.totalPoints += points;
+          existing.totalPoints += progress;
+          existing.dailyPoints += daily;
         } else {
           userMap.set(uid, {
             uid,
             name: p.name || "Anonymous",
             photo: p.photo,
-            totalPoints: points,
+            totalPoints: progress,
+            dailyPoints: daily,
           });
         }
       });
@@ -250,5 +307,6 @@ export function useChallenges(user: UserInfo | null) {
     userStats,
     leaderboard,
     isLoading: myLoading || discoverLoading || requestsLoading,
+    refetchLeaderboard,
   };
 }

@@ -25,9 +25,10 @@ export function ChallengeCard({
 
   const rawProgress = challenge.participants?.[user?.id || ""]?.progress;
   const userProgress = typeof rawProgress === "number" ? rawProgress : 0;
+  // ✅ divide-by-zero guard
   const percent =
-    typeof rawProgress === "number"
-      ? Math.min(100, (rawProgress / challenge.targetValue) * 100)
+    typeof rawProgress === "number" && challenge.targetValue > 0
+      ? Math.min(100, (userProgress / challenge.targetValue) * 100)
       : 0;
 
   const activity = activityOptions.find((a) => a.value === challenge.activity);
@@ -36,7 +37,7 @@ export function ChallengeCard({
   const statusBadge = isActive ? (
     <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider bg-emerald-500 text-white px-2.5 py-1 rounded-full shadow-md backdrop-blur-md">
       <Flame className="w-3 h-3" />
-      {daysLeft}d left
+      {daysLeft === 0 ? "Ends today" : `${daysLeft}d left`}
     </span>
   ) : now < start ? (
     <span className="text-[10px] font-black uppercase tracking-wider bg-sky-500 text-white px-2.5 py-1 rounded-full shadow-md backdrop-blur-md">
@@ -48,15 +49,24 @@ export function ChallengeCard({
     </span>
   );
 
+  const handleOpen = () => onView?.();
+
   return (
     <motion.div
       layout
       whileHover={{ y: -4 }}
       transition={{ type: "spring", stiffness: 300, damping: 25 }}
-      onClick={onView}
-      className="group cursor-pointer bg-white border border-slate-200/80 rounded-[28px] shadow-sm hover:shadow-xl hover:border-emerald-500/30 transition-all overflow-hidden flex flex-col"
+      role="button"
+      tabIndex={0}
+      onClick={handleOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleOpen();
+        }
+      }}
+      className="group cursor-pointer bg-white border border-slate-200/80 rounded-[28px] shadow-sm hover:shadow-xl hover:border-emerald-500/30 transition-all overflow-hidden flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
     >
-      {/* ─── HERO IMAGE (Tinder-style) ─────────────────────────── */}
       <div className="relative w-full aspect-[16/11] overflow-hidden bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950">
         <img
           src={image}
@@ -64,10 +74,8 @@ export function ChallengeCard({
           loading="lazy"
           className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
         />
-        {/* Cinematic gradient overlay for legible text */}
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/30 to-transparent" />
 
-        {/* Top row — status + privacy */}
         <div className="absolute top-3 left-3 right-3 flex items-start justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {statusBadge}
@@ -91,7 +99,6 @@ export function ChallengeCard({
           </div>
         </div>
 
-        {/* Bottom overlay — activity, title, description */}
         <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-5 space-y-1.5">
           <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-emerald-200 bg-emerald-500/25 border border-emerald-400/40 backdrop-blur-md px-2 py-0.5 rounded-md">
             {activity?.label || challenge.activity}
@@ -105,9 +112,7 @@ export function ChallengeCard({
         </div>
       </div>
 
-      {/* ─── BODY ──────────────────────────────────────────────── */}
       <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3">
-        {/* Compact stat row */}
         <div className="flex items-center gap-3 text-xs">
           <div className="flex items-center gap-1.5 min-w-0">
             <Target className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -128,7 +133,6 @@ export function ChallengeCard({
           </div>
         </div>
 
-        {/* Progress bar — only when joined and progress is numeric */}
         {isParticipant && typeof rawProgress === "number" && (
           <div className="space-y-1.5">
             <div className="flex justify-between text-[11px] font-bold">
@@ -148,7 +152,6 @@ export function ChallengeCard({
           </div>
         )}
 
-        {/* Footer — creator + CTA */}
         <div className="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
           <div className="flex items-center gap-1.5 text-xs min-w-0">
             <div className="w-6 h-6 rounded-full bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">

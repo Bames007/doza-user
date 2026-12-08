@@ -1,10 +1,14 @@
-// a[i/challenges/join-by-code/route.ts
+// app/api/challenges/join-by-code/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { verifySessionCookie } from "@/app/utils/auth";
 import { adminDb } from "@/app/utils/firebaseAdmin";
+import { getProfile } from "@/app/server/getProfile";
+import logger from "@/app/utils/logger";
 
-export async function POST(request: NextRequest) {
-  const uid = await verifySessionCookie(request);
+const JOIN_LIMIT = 10;
+
+export async function POST(req: NextRequest) {
+  const uid = await verifySessionCookie(req);
   if (!uid) {
     return NextResponse.json(
       { success: false, error: "Unauthorized" },
@@ -12,79 +16,119 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  let body: any;
   try {
-    const body = await request.json();
-    const { code } = body;
-    if (!code) {
-      return NextResponse.json(
-        { success: false, error: "Missing code" },
-        { status: 400 },
-      );
-    }
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { success: false, error: "Invalid body" },
+      { status: 400 },
+    );
+  }
 
-    // Find challenge with this code
-    const challengesRef = adminDb.ref("doza/challenges");
-    const snapshot = await challengesRef
+  const rawCode = typeof body?.code === "string" ? body.code : "";
+  const code = rawCode.trim().toUpperCase();
+  if (!code || code.length < 4) {
+    return NextResponse.json(
+      { success: false, error: "Enter a valid invite code" },
+      { status: 400 },
+    );
+  }
+
+  try {
+    // 1. Locate the challenge by code.
+    const matchSnap = await adminDb
+      .ref("doza/challenges")
       .orderByChild("code")
       .equalTo(code)
       .once("value");
-    const challenges = snapshot.val();
-    if (!challenges) {
+
+    const matches = matchSnap.val() || {};
+    const entries = Object.entries(matches) as [string, any][];
+    if (entries.length === 0) {
       return NextResponse.json(
-        { success: false, error: "Invalid code" },
+        { success: false, error: "Code doesn't match any challenge" },
         { status: 404 },
       );
     }
 
-    // There should be only one (code is unique)
-    const challengeId = Object.keys(challenges)[0];
-    const challenge = challenges[challengeId];
-
-    // Check if already participant
-    if (challenge.participants && challenge.participants[uid]) {
+    const [challengeId, challenge] = entries[0];
+    if (!challenge) {
       return NextResponse.json(
-        { success: false, error: "Already joined" },
-        { status: 400 },
+        { success: false, error: "Challenge unavailable" },
+        { status: 404 },
       );
     }
 
-    // Check join limit
-    const allChallengesRef = adminDb.ref("doza/challenges");
-    const allSnapshot = await allChallengesRef.once("value");
-    const allChallenges = allSnapshot.val() || {};
-    const joinedCount = Object.values(allChallenges).filter(
+    // 2. Already joined? Treat as idempotent success.
+    if (challenge.participants?.[uid]) {
+      return NextResponse.json({
+        success: true,
+        data: { id: challengeId },
+        alreadyJoined: true,
+      });
+    }
+
+    // 3. Enforce the per-user join limit.
+    const allSnap = await adminDb.ref("doza/challenges").once("value");
+    const all = allSnap.val() || {};
+    const joinedCount = Object.values(all).filter(
       (c: any) => c.participants && c.participants[uid],
     ).length;
-    if (joinedCount >= 10) {
+    if (joinedCount >= JOIN_LIMIT) {
       return NextResponse.json(
-        { success: false, error: "You can join up to 10 challenges" },
+        {
+          success: false,
+          error: `You can join up to ${JOIN_LIMIT} challenges`,
+        },
         { status: 400 },
       );
     }
 
-    // Add participant (similar to join)
-    const userName = body.userName || "Anonymous";
-    const userPhoto = body.userPhoto || null;
-
+    // 4. Server-trusted identity — never trust client-supplied name/photo.
+    const profile = await getProfile(uid);
     const challengeRef = adminDb.ref(`doza/challenges/${challengeId}`);
-    const updates: any = {};
-    updates[`participants/${uid}`] = {
-      userId: uid,
-      name: userName,
-      photo: userPhoto,
-      joinedAt: Date.now(),
-      progress: 0,
-      completed: false,
-    };
-    updates.participantCount = (challenge.participantCount || 0) + 1;
 
-    await challengeRef.update(updates);
+    await challengeRef.transaction((ch) => {
+      if (!ch) throw new Error("not_found");
+      if (ch.participants?.[uid]) throw new Error("already_joined");
 
-    return NextResponse.json({ success: true, data: { challengeId } });
-  } catch (error) {
-    console.error("POST join-by-code error:", error);
+      ch.participants = ch.participants || {};
+      ch.participants[uid] = {
+        userId: uid,
+        name: profile.name,
+        photo: profile.photo,
+        joinedAt: Date.now(),
+        progress: 0,
+        completed: false,
+      };
+      ch.participantCount = Object.keys(ch.participants).length;
+      return ch;
+    });
+
+    logger.info({ uid, challengeId, via: "code" }, "Joined by invite code");
+
+    return NextResponse.json({
+      success: true,
+      data: { id: challengeId },
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unknown error";
+    if (message === "not_found") {
+      return NextResponse.json(
+        { success: false, error: "Challenge not found" },
+        { status: 404 },
+      );
+    }
+    if (message === "already_joined") {
+      return NextResponse.json({
+        success: true,
+        alreadyJoined: true,
+      });
+    }
+    logger.error({ uid, code, err: message }, "join-by-code failed");
     return NextResponse.json(
-      { success: false, error: "Internal server error" },
+      { success: false, error: "Unable to join" },
       { status: 500 },
     );
   }

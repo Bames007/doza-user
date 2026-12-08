@@ -1,7 +1,8 @@
-// api/challenges/[id]/request/route.ts
+// app/api/challenges/[id]/request/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { verifySessionCookie } from "@/app/utils/auth";
 import { adminDb } from "@/app/utils/firebaseAdmin";
+import { getProfile } from "@/app/server/getProfile";
 
 export async function POST(
   request: NextRequest,
@@ -29,7 +30,7 @@ export async function POST(
       );
     }
 
-    if (challenge.isPublic) {
+    if (challenge.isPublic === true) {
       return NextResponse.json(
         {
           success: false,
@@ -53,15 +54,14 @@ export async function POST(
       );
     }
 
-    const body = await request.json();
-    const userName = body.userName || "Anonymous";
-    const userPhoto = body.userPhoto || null;
+    // ✅ Never trust body.userName / body.userPhoto
+    const profile = await getProfile(uid);
 
     await challengeRef.update({
       [`joinRequests/${uid}`]: {
         userId: uid,
-        name: userName,
-        photo: userPhoto,
+        name: profile.name,
+        photo: profile.photo,
         requestedAt: Date.now(),
         status: "pending",
       },

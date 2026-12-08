@@ -51,6 +51,7 @@ export default function SocialChallengesPanel() {
     userStats,
     leaderboard,
     isLoading,
+    refetchLeaderboard,
   } = useChallenges(user);
 
   const {
@@ -65,22 +66,43 @@ export default function SocialChallengesPanel() {
     handleAddComment,
   } = useChallengeMutations(user);
 
-  // ── Show the skeleton ONLY on the very first load ───────────
-  // After data has arrived once, later `isLoading` flips (from
-  // search/filter refetches) must NOT unmount the panel —
-  // otherwise the search input loses focus and the whole page
-  // flashes into the skeleton on every keystroke.
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   useEffect(() => {
     if (!userLoading && !isLoading) setHasLoadedOnce(true);
   }, [userLoading, isLoading]);
 
-  // ─── SKELETON ──────────────────────────────────────────────
+  // ✅ FIX: flat arrays — spread of `myChallenges.ongoing` was spreading
+  // `undefined` (myChallenges is a flat Challenge[]), which threw and
+  // stopped the effect. That's why the Start button never appeared
+  // after joining.
+  useEffect(() => {
+    if (!selectedChallenge || !user) return;
+
+    const all = [...myChallenges, ...discoverChallenges];
+    const live = all.find((c) => c.id === selectedChallenge.id);
+    if (!live) return;
+
+    const prevP = selectedChallenge.participants?.[user.id];
+    const liveP = live.participants?.[user.id];
+
+    const changed =
+      !!prevP !== !!liveP ||
+      (prevP?.progress ?? 0) !== (liveP?.progress ?? 0) ||
+      (prevP?.completed ?? false) !== (liveP?.completed ?? false);
+
+    if (changed) setSelectedChallenge(live);
+  }, [
+    myChallenges,
+    discoverChallenges,
+    selectedChallenge,
+    user,
+    setSelectedChallenge,
+  ]);
+
   if (userLoading || (isLoading && !hasLoadedOnce)) {
     return <ChallengesSkeletonLoader />;
   }
 
-  // ─── SAFE FALLBACK ─────────────────────────────────────────
   if (!user) {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-24 min-h-screen pt-12 text-center text-slate-600 font-semibold text-sm">
@@ -94,17 +116,14 @@ export default function SocialChallengesPanel() {
   const isParticipant = (challenge: any) =>
     challenge.participants && !!challenge.participants[user.id];
 
-  // Result count must match what the grid actually renders
   const filteredCount =
     filteredChallenges.ongoing.length + filteredChallenges.ended.length;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] pb-24 sm:pb-28 lg:pb-32 pt-4 sm:pt-5 lg:pt-6">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-4 sm:space-y-5 lg:space-y-6">
-        {/* ─── HEADER ──────────────────────────────────────────── */}
         <ChallengeHeader onHelp={() => setShowHelp(true)} />
 
-        {/* ─── STATS + LEADERBOARD ─────────────────────────────── */}
         <div
           className={cn(
             "grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 lg:gap-6",
@@ -126,7 +145,6 @@ export default function SocialChallengesPanel() {
           </div>
         </div>
 
-        {/* ─── TOOLBAR ─────────────────────────────────────────── */}
         <ChallengeToolbar
           activeTab={activeTab}
           onTabChange={setActiveTab}
@@ -135,7 +153,6 @@ export default function SocialChallengesPanel() {
           pendingCount={pendingRequests.length}
         />
 
-        {/* ─── SEARCH (Discover only) ──────────────────────────── */}
         {activeTab === "discover" && (
           <ChallengeSearch
             search={search}
@@ -153,7 +170,6 @@ export default function SocialChallengesPanel() {
           />
         )}
 
-        {/* ─── PENDING REQUESTS ────────────────────────────────── */}
         {activeTab === "requests" && (
           <div className="space-y-4">
             {pendingRequests.length > 0 ? (
@@ -162,7 +178,11 @@ export default function SocialChallengesPanel() {
                   <RequestCard
                     key={req.id}
                     request={req}
-                    onApprove={() => handleApprove(req.challengeId, req.userId)}
+                    onApprove={() =>
+                      handleApprove(req.challengeId, req.userId).then(() =>
+                        refetchLeaderboard(),
+                      )
+                    }
                   />
                 ))}
               </div>
@@ -176,20 +196,24 @@ export default function SocialChallengesPanel() {
           </div>
         )}
 
-        {/* ─── CHALLENGE GRID ──────────────────────────────────── */}
-        {activeTab !== "requests" && (
+        {activeTab !== "requests" && filteredCount > 0 && (
           <ChallengeGrid
             challenges={filteredChallenges}
             user={user}
             isCreator={isCreator}
             isParticipant={isParticipant}
-            onJoin={handleJoin}
+            onJoin={(id: string, isPublic: boolean) =>
+              handleJoin(id, isPublic)
+                .then(() => refetchLeaderboard())
+                .catch((err) =>
+                  alert(err?.message || "Couldn't join this challenge"),
+                )
+            }
             onView={(challenge) => setSelectedChallenge(challenge)}
             onLeave={handleLeave}
           />
         )}
 
-        {/* ─── EMPTY — DISCOVER ────────────────────────────────── */}
         {activeTab === "discover" && filteredCount === 0 && (
           <EmptyState
             icon={<Globe className="w-10 h-10 text-slate-400" />}
@@ -200,7 +224,6 @@ export default function SocialChallengesPanel() {
           />
         )}
 
-        {/* ─── EMPTY — MY ──────────────────────────────────────── */}
         {activeTab === "my" && filteredCount === 0 && (
           <EmptyState
             icon={<Users className="w-10 h-10 text-slate-400" />}
@@ -212,7 +235,6 @@ export default function SocialChallengesPanel() {
         )}
       </div>
 
-      {/* ─── OVERLAYS ──────────────────────────────────────────── */}
       {showCreateModal && (
         <CreateChallengeModal
           onClose={() => setShowCreateModal(false)}
@@ -237,9 +259,16 @@ export default function SocialChallengesPanel() {
           isParticipant={isParticipant(selectedChallenge)}
           onJoin={() =>
             handleJoin(selectedChallenge.id, selectedChallenge.isPublic)
+              .then(() => refetchLeaderboard())
+              .catch((err) =>
+                alert(err?.message || "Couldn't join this challenge"),
+              )
           }
           onLeave={() => handleLeave(selectedChallenge.id)}
-          onProgressUpdate={handleProgressUpdate}
+          onProgressUpdate={async (id, progress, sessionId) => {
+            await handleProgressUpdate(id, progress, sessionId);
+            await refetchLeaderboard();
+          }}
           onAddComment={handleAddComment}
           onClose={() => setSelectedChallenge(null)}
         />
@@ -250,20 +279,16 @@ export default function SocialChallengesPanel() {
   );
 }
 
-/* ─── SKELETON ──────────────────────────────────────────────── */
 function ChallengesSkeletonLoader() {
   return (
     <div className="min-h-screen bg-[#F8FAFC] pb-24 sm:pb-28 lg:pb-32 pt-4 sm:pt-5 lg:pt-6 animate-pulse">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-4 sm:space-y-5 lg:space-y-6">
         <div className="h-28 sm:h-32 bg-white rounded-[24px] sm:rounded-[32px] border border-slate-200/60" />
-
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 lg:gap-6">
           <div className="lg:col-span-8 h-40 sm:h-48 bg-white rounded-[24px] sm:rounded-[32px] border border-slate-200/60" />
           <div className="lg:col-span-4 h-40 sm:h-48 bg-white rounded-[24px] sm:rounded-[32px] border border-slate-200/60" />
         </div>
-
         <div className="h-14 sm:h-16 bg-white rounded-2xl border border-slate-200/60 w-full" />
-
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5 lg:gap-6">
           {Array.from({ length: 3 }).map((_, i) => (
             <div
