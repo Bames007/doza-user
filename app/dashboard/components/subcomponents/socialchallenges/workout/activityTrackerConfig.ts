@@ -1,19 +1,17 @@
+// app/dashboard/components/subcomponents/socialchallenges/workout/activityTrackerConfig.ts
 import {
   Footprints,
   Bike,
   Waves,
   Dumbbell,
   Activity as ActivityIcon,
-  Trophy,
   type LucideIcon,
 } from "lucide-react";
-// import type { ComponentType } from "react";
 
 export type TrackerKind = "gps" | "reps";
 
 export interface ActivityTrackerConfig {
   kind: TrackerKind;
-  //   icon: ComponentType<{ className?: string }>;
   icon: LucideIcon;
 
   gradient: string; // tailwind "from-X to-Y"
@@ -128,18 +126,38 @@ export const ACTIVITY_TRACKER_CONFIG: Record<string, ActivityTrackerConfig> = {
   },
 };
 
+/**
+ * Resolves the tracker config for a challenge activity.
+ *
+ * If the activity is a known key, returns its entry.
+ * If the activity is "other" or empty, returns a generic Workout fallback.
+ * If the activity is an unknown string like "calf_raises", prettifies it
+ * → "Calf Raises" so the user sees their real activity name, not "Other".
+ */
 export function getTrackerConfig(activity: string): ActivityTrackerConfig {
-  return (
-    ACTIVITY_TRACKER_CONFIG[activity?.toLowerCase?.() ?? ""] ?? {
-      kind: "reps",
-      icon: Trophy,
-      gradient: "from-emerald-500 to-teal-500",
-      accent: "text-emerald-400",
-      label: activity || "Workout",
-      defaultIncrement: 1,
-      repLabel: "reps",
-    }
-  );
+  const key = (activity ?? "").toLowerCase().trim();
+  const known = ACTIVITY_TRACKER_CONFIG[key];
+  if (known) return known;
+
+  // "other" is a legitimate choice from the create form but doesn't name
+  // the activity — use a neutral "Workout" label instead of showing "other".
+  const label =
+    !key || key === "other"
+      ? "Workout"
+      : key
+          .replace(/[-_]+/g, " ")
+          .replace(/\b\w/g, (c) => c.toUpperCase())
+          .trim();
+
+  return {
+    kind: "reps",
+    icon: ActivityIcon,
+    gradient: "from-slate-500 to-slate-600",
+    accent: "text-slate-300",
+    label,
+    defaultIncrement: 1,
+    repLabel: "reps",
+  };
 }
 
 export const isGpsActivity = (a: string) =>

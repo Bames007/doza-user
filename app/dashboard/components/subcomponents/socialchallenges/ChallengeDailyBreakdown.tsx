@@ -1,9 +1,11 @@
+// app/dashboard/components/subcomponents/socialchallenges/ChallengeDailyBreakdown.tsx
 "use client";
 
 import { useMemo } from "react";
 import { motion } from "framer-motion";
-import { Calendar, TrendingUp, Flame } from "lucide-react";
+import { Calendar, TrendingUp, Flame, Check } from "lucide-react";
 import { cn } from "@/app/utils/utils";
+import { computeStreak } from "@/app/dashboard/utils/challengeStreak";
 
 function computeDailyDelta(
   date: string,
@@ -23,10 +25,14 @@ function computeDailyDelta(
 export function ChallengeDailyBreakdown({
   progressHistory,
   dailyProgress,
+  dailyCompleted,
+  bestStreak,
   targetUnit,
 }: {
   progressHistory?: Record<string, number>;
   dailyProgress?: Record<string, number>;
+  dailyCompleted?: Record<string, boolean>;
+  bestStreak?: number;
   targetUnit: string;
 }) {
   const today = new Date().toISOString().split("T")[0];
@@ -35,6 +41,7 @@ export function ChallengeDailyBreakdown({
     const dates = new Set<string>([
       ...Object.keys(progressHistory ?? {}),
       ...Object.keys(dailyProgress ?? {}),
+      ...Object.keys(dailyCompleted ?? {}),
     ]);
     if (dates.size === 0) return [];
 
@@ -54,10 +61,13 @@ export function ChallengeDailyBreakdown({
                 day: "numeric",
               }),
           value: computeDailyDelta(date, progressHistory, dailyProgress),
+          isDone: !!dailyCompleted?.[date],
         };
       })
-      .filter((d) => d.value > 0);
-  }, [progressHistory, dailyProgress]);
+      .filter((d) => d.value > 0 || d.isDone);
+  }, [progressHistory, dailyProgress, dailyCompleted]);
+
+  const currentStreak = computeStreak(dailyCompleted);
 
   if (dailyData.length === 0) {
     return (
@@ -76,6 +86,7 @@ export function ChallengeDailyBreakdown({
   const todayValue = todayEntry?.value ?? 0;
   const allTime = dailyData.reduce((s, d) => s + d.value, 0);
   const maxValue = Math.max(...dailyData.map((d) => d.value), 1);
+  const completedDays = dailyData.filter((d) => d.isDone).length;
 
   // Show only last 14 days for readability
   const visible = dailyData.slice(-14);
@@ -91,6 +102,31 @@ export function ChallengeDailyBreakdown({
         </span>
       </div>
 
+      {/* Streak banner */}
+      {(currentStreak > 0 || (bestStreak ?? 0) > 0) && (
+        <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-orange-50 to-amber-50 border border-orange-200 rounded-xl px-3 py-2">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-orange-500 flex items-center justify-center shadow-sm">
+              <Flame className="w-4 h-4 text-white" />
+            </div>
+            <div>
+              <p className="text-[10px] font-black text-orange-700 uppercase tracking-wider">
+                {currentStreak > 0
+                  ? `${currentStreak}-day streak`
+                  : "Streak broken"}
+              </p>
+              <p className="text-[9px] font-semibold text-orange-600/70">
+                Best: {bestStreak ?? 0} day{bestStreak === 1 ? "" : "s"}
+              </p>
+            </div>
+          </div>
+          <span className="text-[10px] font-bold text-emerald-700 bg-white border border-emerald-200 px-2 py-0.5 rounded-full tabular-nums">
+            {completedDays} done
+          </span>
+        </div>
+      )}
+
+      {/* Today + all-time */}
       <div className="grid grid-cols-2 gap-2">
         <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-2.5">
           <p className="text-[9px] font-black text-emerald-700 uppercase tracking-wider flex items-center gap-1">
@@ -116,6 +152,7 @@ export function ChallengeDailyBreakdown({
         </div>
       </div>
 
+      {/* Daily bars */}
       <div className="space-y-1.5 pt-1">
         {visible.map((d) => {
           const pct = (d.value / maxValue) * 100;
@@ -137,16 +174,21 @@ export function ChallengeDailyBreakdown({
                   transition={{ duration: 0.6, ease: "easeOut" }}
                   className={cn(
                     "h-full rounded-full",
-                    isToday ? "bg-emerald-500" : "bg-emerald-300",
+                    d.isDone
+                      ? "bg-gradient-to-r from-emerald-500 to-teal-500"
+                      : isToday
+                        ? "bg-emerald-400"
+                        : "bg-emerald-300",
                   )}
                 />
               </div>
               <span
                 className={cn(
-                  "text-[10px] font-bold tabular-nums w-11 text-right shrink-0",
-                  isToday ? "text-emerald-700" : "text-slate-600",
+                  "text-[10px] font-bold tabular-nums w-11 text-right shrink-0 flex items-center justify-end gap-1",
+                  d.isDone ? "text-emerald-700" : "text-slate-600",
                 )}
               >
+                {d.isDone && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
                 {d.value.toFixed(1)}
               </span>
             </div>

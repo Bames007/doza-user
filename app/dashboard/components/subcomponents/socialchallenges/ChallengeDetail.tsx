@@ -38,6 +38,10 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { cn } from "@/app/utils/utils";
+import {
+  computeStreak,
+  computeBestStreak,
+} from "@/app/dashboard/utils/challengeStreak";
 import { commentSchema, CommentForm } from "@/app/types/schemas";
 import { badges } from "@/app/types/challengeConstant";
 import { getChallengeImage } from "./challengeImages";
@@ -55,6 +59,7 @@ import ShareChallengeModal from "./ShareChallengesModal";
 import { WorkoutSummary } from "./workout/WorkoutSummary";
 import { ChallengeDailyBreakdown } from "./ChallengeDailyBreakdown";
 import { ChallengeProgressBars } from "./ChallengeProgressBars";
+import { ShareProgressModal } from "./ShareProgressModal";
 
 const FOCUS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2";
@@ -113,6 +118,7 @@ export function ChallengeDetail({
   >([]);
 
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showShareProgressModal, setShowShareProgressModal] = useState(false);
 
   const {
     register,
@@ -123,15 +129,31 @@ export function ChallengeDetail({
 
   const myParticipant = challenge.participants?.[user.id] as any;
   const rawProgress = myParticipant?.progress;
-  const userProgress = typeof rawProgress === "number" ? rawProgress : 0;
-  const percent =
+  const totalProgress = typeof rawProgress === "number" ? rawProgress : 0;
+
+  const today = new Date().toISOString().split("T")[0];
+  const todayProgress = (myParticipant?.dailyProgress?.[today] as number) ?? 0;
+
+  const dailyCompleted: Record<string, boolean> =
+    myParticipant?.dailyCompleted ?? {};
+  const isCompletedToday = !!dailyCompleted[today];
+
+  const dailyPercent =
     challenge.targetValue > 0
-      ? (userProgress / challenge.targetValue) * 100
+      ? Math.min(100, (todayProgress / challenge.targetValue) * 100)
       : 0;
 
-  const displayPoints = Math.floor(userProgress);
-  const isCompleted =
-    !!myParticipant?.completed || userProgress >= challenge.targetValue;
+  // Streak: compute fresh from dailyCompleted (safe across midnight)
+  const currentStreak = computeStreak(dailyCompleted);
+  const bestStreak = Math.max(
+    myParticipant?.bestStreak ?? 0,
+    computeBestStreak(dailyCompleted),
+  );
+
+  // Days where the user hit their daily goal — used by the share card
+  const completedDays = Object.values(dailyCompleted).filter(Boolean).length;
+
+  const displayPoints = Math.floor(totalProgress);
 
   const now = new Date();
   const start = new Date(challenge.startDate);
@@ -178,7 +200,7 @@ export function ChallengeDetail({
   }, [challenge.comments, pendingComments]);
 
   const chartData = useMemo(() => {
-    const history = (challenge.participants?.[user.id] as any)?.progressHistory;
+    const history = myParticipant?.progressHistory;
     if (history && typeof history === "object") {
       return Object.entries(history)
         .sort(([a], [b]) => a.localeCompare(b))
@@ -193,9 +215,9 @@ export function ChallengeDetail({
         });
     }
     return [];
-  }, [challenge.participants, user.id]);
+  }, [myParticipant]);
 
-  const earnedBadges = badges.filter((b) => percent >= b.threshold);
+  const earnedBadges = badges.filter((b) => dailyPercent >= b.threshold);
   const heroImage = getChallengeImage(challenge);
 
   const handleSessionSave = async (session: WorkoutSnapshot) => {
@@ -244,7 +266,7 @@ export function ChallengeDetail({
         );
       }
 
-      const newProgress = userProgress + addedValue;
+      const newProgress = totalProgress + addedValue;
       const sessionId = `${Date.now()}-${Math.random()
         .toString(36)
         .slice(2, 8)}`;
@@ -390,14 +412,19 @@ export function ChallengeDetail({
   };
 
   useEffect(() => {
-    if (liveOpen || pendingSession || showShareModal) {
+    if (
+      liveOpen ||
+      pendingSession ||
+      showShareModal ||
+      showShareProgressModal
+    ) {
       const prev = document.body.style.overflow;
       document.body.style.overflow = "hidden";
       return () => {
         document.body.style.overflow = prev;
       };
     }
-  }, [liveOpen, pendingSession, showShareModal]);
+  }, [liveOpen, pendingSession, showShareModal, showShareProgressModal]);
 
   const startLabel = isRep
     ? `Start ${trackerConfig?.label || "Rep"} Session`
@@ -448,7 +475,7 @@ export function ChallengeDetail({
             </button>
             <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 pr-12">
               <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-600 text-white px-2.5 py-1 rounded-full shadow-md">
-                {challenge.activity}
+                {trackerConfig.label}
               </span>
               <span className="text-[10px] font-bold uppercase tracking-wider bg-white text-emerald-700 px-2.5 py-1 rounded-full shadow-md inline-flex items-center gap-1">
                 {challenge.isPublic ? (
@@ -461,9 +488,9 @@ export function ChallengeDetail({
                   </>
                 )}
               </span>
-              {isCompleted ? (
+              {isActive && isCompletedToday ? (
                 <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-700 text-white px-2.5 py-1 rounded-full shadow-md inline-flex items-center gap-1">
-                  <Trophy className="w-3 h-3" /> Completed
+                  <Check className="w-3 h-3" strokeWidth={3} /> Done today
                 </span>
               ) : isActive ? (
                 <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-500 text-white px-2.5 py-1 rounded-full shadow-md inline-flex items-center gap-1">
@@ -473,6 +500,11 @@ export function ChallengeDetail({
               ) : (
                 <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-800 text-white px-2.5 py-1 rounded-full shadow-md">
                   {now < start ? "Starts soon" : "Ended"}
+                </span>
+              )}
+              {currentStreak > 0 && (
+                <span className="text-[10px] font-bold uppercase tracking-wider bg-orange-500 text-white px-2.5 py-1 rounded-full shadow-md inline-flex items-center gap-1">
+                  <Flame className="w-3 h-3" /> {currentStreak}-day streak
                 </span>
               )}
             </div>
@@ -589,7 +621,7 @@ export function ChallengeDetail({
                       <Target className="w-4 h-4 text-white" />
                     </div>
                     <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-50">
-                      Objective
+                      Daily goal
                     </span>
                   </div>
                   <span className="text-base font-bold text-white">
@@ -604,10 +636,10 @@ export function ChallengeDetail({
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs font-bold">
                       <span className="text-emerald-100 font-medium">
-                        Your standing
+                        {isCompletedToday ? "Completed today" : "Today"}
                       </span>
                       <span className="text-white">
-                        {userProgress.toFixed(2)} / {challenge.targetValue}{" "}
+                        {todayProgress.toFixed(1)} / {challenge.targetValue}{" "}
                         <span className="text-[10px] text-emerald-100 font-semibold">
                           {challenge.targetUnit}
                         </span>
@@ -616,16 +648,38 @@ export function ChallengeDetail({
                     <div className="w-full bg-white/20 h-2.5 rounded-full overflow-hidden">
                       <motion.div
                         initial={{ width: 0 }}
-                        animate={{ width: `${Math.min(100, percent)}%` }}
+                        animate={{ width: `${dailyPercent}%` }}
                         transition={{ duration: 0.8, ease: "easeOut" }}
-                        className="bg-white h-full rounded-full"
+                        className={cn(
+                          "h-full rounded-full",
+                          isCompletedToday
+                            ? "bg-gradient-to-r from-amber-300 to-emerald-300"
+                            : "bg-white",
+                        )}
                       />
                     </div>
 
-                    {isCompleted ? (
-                      <div className="w-full min-h-12 bg-white/20 border-2 border-white/40 text-white text-[11px] font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2">
-                        <Trophy className="w-4 h-4" />
-                        Challenge Complete — Well Done!
+                    <div className="flex items-center justify-between text-[10px] text-emerald-100 font-semibold pt-1">
+                      <span className="flex items-center gap-1">
+                        <Flame className="w-3 h-3" />
+                        {currentStreak > 0
+                          ? `${currentStreak}-day streak`
+                          : "No streak yet"}
+                        {bestStreak > currentStreak && (
+                          <span className="text-emerald-200/70 ml-1">
+                            · best {bestStreak}
+                          </span>
+                        )}
+                      </span>
+                      <span>
+                        Total: {totalProgress.toFixed(0)} {challenge.targetUnit}
+                      </span>
+                    </div>
+
+                    {isCompletedToday ? (
+                      <div className="w-full min-h-12 bg-white/20 border-2 border-white/40 text-white text-[11px] font-black uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 text-center px-3">
+                        <Check className="w-4 h-4 shrink-0" strokeWidth={3} />
+                        <span>Done for today — come back tomorrow!</span>
                       </div>
                     ) : hasTracker ? (
                       <button
@@ -659,20 +713,33 @@ export function ChallengeDetail({
                         <Plus className="w-4 h-4" /> Log Progress Manually
                       </button>
                     )}
+
+                    {totalProgress > 0 && (
+                      <button
+                        onClick={() => setShowShareProgressModal(true)}
+                        className={cn(
+                          "w-full min-h-10 bg-white/10 hover:bg-white/20 border border-white/30 text-white text-[10px] font-bold uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 transition-colors active:scale-95",
+                          FOCUS,
+                        )}
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        Share your progress
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* ✅ NEW: Daily breakdown */}
               {isParticipant && (
                 <ChallengeDailyBreakdown
                   progressHistory={myParticipant?.progressHistory}
                   dailyProgress={myParticipant?.dailyProgress}
+                  dailyCompleted={myParticipant?.dailyCompleted}
+                  bestStreak={bestStreak}
                   targetUnit={challenge.targetUnit}
                 />
               )}
 
-              {/* Badges */}
               {isParticipant && (
                 <div className="bg-emerald-50 border border-emerald-100 rounded-2xl p-4 space-y-3">
                   <div className="flex items-center justify-between flex-wrap gap-2">
@@ -686,7 +753,7 @@ export function ChallengeDetail({
 
                   <div className="flex flex-wrap gap-1.5">
                     {badges.map((badge) => {
-                      const earned = percent >= badge.threshold;
+                      const earned = dailyPercent >= badge.threshold;
                       const Icon = badge.icon;
                       return (
                         <div
@@ -734,19 +801,19 @@ export function ChallengeDetail({
                             {user.fullName}
                           </h2>
                           <p className="text-xs text-emerald-100">
-                            Accomplished Leaderboard Goal
+                            {currentStreak}-day streak · {displayPoints} pts
                           </p>
                         </div>
                       </div>
                       <div className="p-3 bg-white/15 rounded-xl space-y-1 text-xs">
                         <p>
-                          🎯 Score:{" "}
+                          🎯 Today:{" "}
                           <b>
-                            {userProgress.toFixed(1)} / {challenge.targetValue}
+                            {todayProgress.toFixed(1)} / {challenge.targetValue}
                           </b>
                         </p>
                         <p>
-                          ⭐ Earned: <b>{displayPoints} points</b>
+                          📈 Total: <b>{totalProgress.toFixed(1)}</b>
                         </p>
                       </div>
                       <p className="text-[9px] text-white/60 tracking-wider uppercase text-center">
@@ -757,7 +824,6 @@ export function ChallengeDetail({
                 </div>
               )}
 
-              {/* Chart */}
               {isParticipant && (
                 <div className="space-y-2">
                   <h3 className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest flex items-center gap-1.5">
@@ -824,7 +890,6 @@ export function ChallengeDetail({
                 </div>
               )}
 
-              {/* ✅ NEW: Leaderboard bar chart (replaces plain "Challengers" list) */}
               <div className="space-y-2">
                 <h3 className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5" /> Challengers (
@@ -844,7 +909,6 @@ export function ChallengeDetail({
                 />
               </div>
 
-              {/* Comments */}
               <div className="space-y-2 pt-3 border-t border-emerald-100">
                 <h3 className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest flex items-center gap-1.5">
                   <MessageCircle className="w-3.5 h-3.5" /> Discussion
@@ -1104,22 +1168,22 @@ export function ChallengeDetail({
                   Log Progress
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  Add what you just completed to your challenge progress.
+                  Add what you just completed to today&apos;s progress.
                 </p>
               </div>
 
               <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-3 space-y-1">
                 <div className="flex justify-between text-[11px] font-semibold">
-                  <span className="text-emerald-700">Current</span>
+                  <span className="text-emerald-700">Today</span>
                   <span className="text-emerald-900 tabular-nums">
-                    {userProgress.toFixed(2)} / {challenge.targetValue}{" "}
+                    {todayProgress.toFixed(2)} / {challenge.targetValue}{" "}
                     {challenge.targetUnit}
                   </span>
                 </div>
                 <div className="flex justify-between text-[11px] font-bold">
                   <span className="text-emerald-700">After adding</span>
                   <span className="text-emerald-900 tabular-nums">
-                    {(userProgress + progressValue).toFixed(2)} /{" "}
+                    {(todayProgress + progressValue).toFixed(2)} /{" "}
                     {challenge.targetValue} {challenge.targetUnit}
                   </span>
                 </div>
@@ -1179,7 +1243,7 @@ export function ChallengeDetail({
                         .slice(2, 8)}`;
                       await onProgressUpdate(
                         challenge.id,
-                        userProgress + progressValue,
+                        totalProgress + progressValue,
                         sessionId,
                       );
                       setShowProgressInput(false);
@@ -1228,6 +1292,35 @@ export function ChallengeDetail({
             userId={user.id}
             onShared={handleShared}
             onClose={() => setShowShareModal(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showShareProgressModal && (
+          <ShareProgressModal
+            challenge={{
+              id: challenge.id,
+              name: challenge.name,
+              activity: challenge.activity,
+              targetValue: challenge.targetValue,
+              targetUnit: challenge.targetUnit,
+              startDate: challenge.startDate,
+              endDate: challenge.endDate,
+              imageUrl: (challenge as any).imageUrl ?? null,
+            }}
+            user={{
+              id: user.id,
+              fullName: user.fullName,
+              avatar: user.avatar,
+            }}
+            todayProgress={todayProgress}
+            totalProgress={totalProgress}
+            currentStreak={currentStreak}
+            bestStreak={bestStreak}
+            completedDays={completedDays}
+            isCompletedToday={isCompletedToday}
+            onClose={() => setShowShareProgressModal(false)}
           />
         )}
       </AnimatePresence>

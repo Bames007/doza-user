@@ -5,6 +5,7 @@ import { adminDb } from "@/app/utils/firebaseAdmin";
 import { z } from "zod";
 import logger from "@/app/utils/logger";
 import { awardPoints, awardPointsOnce } from "@/app/server/awardPoints";
+import { computeStreak } from "@/app/dashboard/utils/challengeStreak";
 
 const progressSchema = z.object({
   progress: z.number().min(0).max(100000),
@@ -102,13 +103,32 @@ export async function POST(
       );
     }
 
+    // ─── Daily tracking ─────────────────────────────────────
     const today = new Date().toISOString().split("T")[0];
     const prevDaily = challenge.participants[uid].dailyProgress?.[today] ?? 0;
+    const newDaily = prevDaily + progressIncrease;
+    const isDailyTargetMet = newDaily >= challenge.targetValue;
+
+    // Build updated dailyCompleted map (keeps history of all past days)
+    const dailyCompleted: Record<string, boolean> = {
+      ...(challenge.participants[uid].dailyCompleted ?? {}),
+    };
+    if (isDailyTargetMet) {
+      dailyCompleted[today] = true;
+    }
+
+    // Compute streak from the map (fresh, not cached)
+    const streak = computeStreak(dailyCompleted);
+    const prevBest = challenge.participants[uid].bestStreak ?? 0;
+    const bestStreak = Math.max(streak, prevBest);
+
     await challengeRef.update({
       [`participants/${uid}/progress`]: progress,
       [`participants/${uid}/progressHistory/${today}`]: progress,
-      [`participants/${uid}/dailyProgress/${today}`]:
-        prevDaily + progressIncrease,
+      [`participants/${uid}/dailyProgress/${today}`]: newDaily,
+      [`participants/${uid}/dailyCompleted`]: dailyCompleted,
+      [`participants/${uid}/currentStreak`]: streak,
+      [`participants/${uid}/bestStreak`]: bestStreak,
     });
 
     if (sessionId) {
@@ -127,22 +147,29 @@ export async function POST(
       );
     }
 
-    if (
-      progress >= challenge.targetValue &&
-      !challenge.participants[uid].completed
-    ) {
-      await challengeRef.update({ [`participants/${uid}/completed`]: true });
-      await awardPointsOnce(uid, 50, "challenge_completed", id);
+    // Award the daily-completion bonus ONCE per day (idempotent)
+    if (isDailyTargetMet) {
+      await awardPointsOnce(uid, 50, "daily_target_met", `${id}:${today}`);
     }
 
     logger.info({
       uid,
       challengeId: id,
       progress,
+      newDaily,
+      streak,
+      bestStreak,
+      isDailyTargetMet,
       sessionId,
       message: "Progress updated",
     });
-    return NextResponse.json({ success: true });
+    return NextResponse.json({
+      success: true,
+      dailyProgress: newDaily,
+      isCompletedToday: isDailyTargetMet,
+      currentStreak: streak,
+      bestStreak,
+    });
   } catch (error) {
     logger.error({
       uid,
