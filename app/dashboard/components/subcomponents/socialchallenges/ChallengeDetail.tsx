@@ -60,6 +60,7 @@ import { WorkoutSummary } from "./workout/WorkoutSummary";
 import { ChallengeDailyBreakdown } from "./ChallengeDailyBreakdown";
 import { ChallengeProgressBars } from "./ChallengeProgressBars";
 import { ShareProgressModal } from "./ShareProgressModal";
+import { useOptimisticComments } from "@/app/dashboard/hooks/useOptimisticComments";
 
 const FOCUS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2";
@@ -112,10 +113,6 @@ export function ChallengeDetail({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [requestingGeo, setRequestingGeo] = useState(false);
   const [manualError, setManualError] = useState<string | null>(null);
-
-  const [pendingComments, setPendingComments] = useState<
-    Array<{ tempId: string; data: any }>
-  >([]);
 
   const [showShareModal, setShowShareModal] = useState(false);
   const [showShareProgressModal, setShowShareProgressModal] = useState(false);
@@ -187,17 +184,44 @@ export function ChallengeDetail({
 
   const { copied, copyToClipboard } = useChallengeSharing();
 
+  // ✅ Optimistic comments hook — replaces the old `pendingComments` state
+  const {
+    optimistic: optimisticComments,
+    send: sendOptimisticComment,
+    retry: retryOptimisticComment,
+    dismiss: dismissOptimisticComment,
+  } = useOptimisticComments({
+    challengeId: challenge.id,
+    user: {
+      id: user.id,
+      fullName: user.fullName,
+      avatar: user.avatar,
+    },
+    serverComments: challenge.comments,
+    onAddComment,
+  });
+
   const comments = useMemo(() => {
     const fromProp = Object.values(challenge.comments || {}) as any[];
-    const pending = pendingComments.map((p) => ({
-      ...p.data,
-      id: p.tempId,
-      pending: true,
+    const optimistic = optimisticComments.map((c) => ({
+      id: c.tempId,
+      tempId: c.tempId,
+      authorId: c.authorId,
+      authorName: c.authorName,
+      authorImage: c.authorImage,
+      text: c.text,
+      timestamp: c.timestamp,
+      type: c.type,
+      shareUrl: c.shareUrl,
+      shareMethod: c.shareMethod,
+      status: c.status,
+      error: c.error,
+      optimistic: true,
     }));
-    return [...fromProp, ...pending].sort(
+    return [...fromProp, ...optimistic].sort(
       (a, b) => (b.timestamp || 0) - (a.timestamp || 0),
     );
-  }, [challenge.comments, pendingComments]);
+  }, [challenge.comments, optimisticComments]);
 
   const chartData = useMemo(() => {
     const history = myParticipant?.progressHistory;
@@ -347,68 +371,20 @@ export function ChallengeDetail({
   };
 
   const onCommentSubmit = async (data: CommentForm) => {
-    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    setPendingComments((prev) => [
-      ...prev,
-      {
-        tempId,
-        data: {
-          authorId: user.id,
-          authorName: user.fullName,
-          authorImage: user.avatar,
-          text: data.text,
-          timestamp: Date.now(),
-          type: "comment",
-        },
-      },
-    ]);
+    // Clear the input immediately so typing feels instant
     reset();
-    try {
-      await onAddComment(challenge.id, data);
-      setTimeout(() => {
-        setPendingComments((prev) => prev.filter((p) => p.tempId !== tempId));
-      }, 600);
-    } catch (err) {
-      setPendingComments((prev) => prev.filter((p) => p.tempId !== tempId));
-      setSaveError(
-        err instanceof Error ? err.message : "Could not post comment",
-      );
-    }
+    // send() is non-throwing — it manages failed/sent state internally
+    await sendOptimisticComment(data.text);
   };
 
   const handleShared = async (shareUrl: string, shareMethod: string) => {
-    const tempId = `temp-share-${Date.now()}`;
     const text = `Shared this challenge via ${shareMethod}`;
-    setPendingComments((prev) => [
-      ...prev,
-      {
-        tempId,
-        data: {
-          authorId: user.id,
-          authorName: user.fullName,
-          authorImage: user.avatar,
-          text,
-          shareUrl,
-          shareMethod,
-          timestamp: Date.now(),
-          type: "share",
-        },
-      },
-    ]);
-    try {
-      await onAddComment(challenge.id, {
-        text,
-        type: "share",
-        shareUrl,
-        shareMethod,
-      } as any);
-      setTimeout(() => {
-        setPendingComments((prev) => prev.filter((p) => p.tempId !== tempId));
-      }, 600);
-    } catch (err) {
-      setPendingComments((prev) => prev.filter((p) => p.tempId !== tempId));
-      setSaveError(err instanceof Error ? err.message : "Could not log share");
-    }
+    await sendOptimisticComment(text, {
+      type: "share",
+      shareUrl,
+      shareMethod,
+      payload: { text, type: "share", shareUrl, shareMethod },
+    });
   };
 
   useEffect(() => {
@@ -909,6 +885,7 @@ export function ChallengeDetail({
                 />
               </div>
 
+              {/* COMMENTS */}
               <div className="space-y-2 pt-3 border-t border-emerald-100">
                 <h3 className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest flex items-center gap-1.5">
                   <MessageCircle className="w-3.5 h-3.5" /> Discussion
@@ -954,15 +931,18 @@ export function ChallengeDetail({
                   ) : (
                     comments.map((c: any) => {
                       const isShare = c.type === "share";
+                      const isSending = c.status === "sending";
+                      const isFailed = c.status === "failed";
                       return (
                         <div
                           key={c.id || c.authorId + "-" + c.timestamp}
                           className={cn(
-                            "flex gap-2.5 p-2.5 rounded-xl border transition-opacity",
+                            "flex gap-2.5 p-2.5 rounded-xl border transition-all",
                             isShare
                               ? "bg-emerald-600/5 border-emerald-200"
                               : "bg-emerald-50/60 border-emerald-100",
-                            c.pending && "opacity-60",
+                            isSending && "opacity-70",
+                            isFailed && "bg-rose-50 border-rose-200",
                           )}
                         >
                           {c.authorImage ? (
@@ -990,13 +970,44 @@ export function ChallengeDetail({
                                 {new Date(c.timestamp).toLocaleDateString()}
                               </span>
                             </div>
-                            <p className="text-xs text-emerald-900/80 leading-relaxed">
+                            <p className="text-xs text-emerald-900/80 leading-relaxed break-words">
                               {c.text}
                             </p>
-                            {c.pending && (
-                              <span className="text-[10px] text-emerald-600/60 font-medium mt-1 inline-block">
-                                sending…
+
+                            {/* Sending state */}
+                            {isSending && (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 font-medium mt-1">
+                                <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                Sending…
                               </span>
+                            )}
+
+                            {/* Failed state — inline retry + dismiss */}
+                            {isFailed && (
+                              <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+                                <span className="inline-flex items-center gap-1 text-[10px] text-rose-600 font-semibold">
+                                  <AlertCircle className="w-2.5 h-2.5" />
+                                  {c.error || "Failed to send"}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    retryOptimisticComment(c.tempId)
+                                  }
+                                  className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 bg-white border border-emerald-200 px-2 py-0.5 rounded-md transition-colors"
+                                >
+                                  Retry
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    dismissOptimisticComment(c.tempId)
+                                  }
+                                  className="text-[10px] font-semibold text-slate-500 hover:text-slate-700"
+                                >
+                                  Dismiss
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
