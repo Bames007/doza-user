@@ -22,6 +22,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { cn } from "@/app/utils/utils";
+import { ACTIVITY_IMAGES } from "./challengeImages";
 
 function XIcon({
   size = 20,
@@ -65,12 +66,15 @@ function WhatsAppIcon({
 }
 
 const REGISTER_URL = "https://dozamedic.com/registration/user";
+const FALLBACK_IMAGE = "/og-image.png";
 
 const UTM = {
   utm_source: "challenge_share",
   utm_medium: "user_share",
   utm_campaign: "join_challenge",
 } as const;
+
+const MESSAGE_LIMIT = 1000;
 
 export type ChallengeShareData = {
   id: string;
@@ -81,6 +85,7 @@ export type ChallengeShareData = {
   description?: string;
   isPublic: boolean;
   code?: string | null;
+  imageUrl?: string | null;
 };
 
 function buildShareUrl(userId?: string): string {
@@ -100,37 +105,54 @@ function buildDefaultMessage(
 ): string {
   const goal = `${challenge.targetValue} ${challenge.targetUnit}`;
   const lines: string[] = [
-    `🏆 Join me for "${challenge.name}" on Doza!`,
+    `🏆 *You're invited to a Doza Medic challenge!*`,
     "",
-    `🎯 Goal: ${goal} · ${challenge.activity}`,
+    `*${challenge.name}*`,
+    `🎯 ${goal} · ${challenge.activity}`,
   ];
+
+  if (!challenge.isPublic && challenge.code) {
+    lines.push(`🔒 Private · Invite code: *${challenge.code}*`);
+  }
 
   if (challenge.description) {
     const desc =
-      challenge.description.length > 90
-        ? challenge.description.slice(0, 87) + "…"
+      challenge.description.length > 100
+        ? challenge.description.slice(0, 97) + "…"
         : challenge.description;
-    lines.push("", desc);
+    lines.push("", `_${desc}_`);
   }
 
-  lines.push("");
-
-  if (challenge.isPublic) {
-    lines.push(
-      `Sign up free, then open the Challenges tab and search for "${challenge.name}":`,
-      shareUrl,
-    );
-  } else {
-    lines.push(
-      `This is a private challenge.` +
-        (challenge.code ? ` Invite code: ${challenge.code}` : ""),
-      "",
-      `Sign up free, then open the Challenges tab, search "${challenge.name}" and enter the code:`,
-      shareUrl,
-    );
-  }
+  // ⭐ Primary URL is the ONLY URL in the message AND it's at the top.
+  //    This makes WhatsApp's OG scraper pick the register page (correct).
+  lines.push(
+    "",
+    `👉 *Join now:* ${shareUrl}`,
+    "",
+    "━━━━━━━━━━━━━━",
+    "",
+    "✅ *Already on Doza?*",
+    `Open the Doza app → Challenges tab → find "${challenge.name}" → tap Join`,
+    "",
+    "🆕 *New to Doza?*",
+    `Tap the link above to sign up free, then join from the Challenges tab`,
+    "",
+    "📱 *Add Doza to your home screen*",
+    "• iPhone — Safari → Share → Add to Home Screen",
+    "• Android — Chrome → tap Install when prompted",
+  );
 
   return lines.join("\n");
+}
+
+function stripShareUrl(text: string, url: string): string {
+  if (!text.includes(url)) return text;
+  return text
+    .split(url)
+    .join("")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 export default function ShareChallengeModal({
@@ -140,9 +162,7 @@ export default function ShareChallengeModal({
   onClose,
 }: {
   challenge: ChallengeShareData;
-  /** Used to append `sharedBy=<uid>` to the URL — personal referral tag. */
   userId?: string;
-  /** Fires once per modal session, the first time the user shares. */
   onShared?: (url: string, method: string) => void;
   onClose: () => void;
 }) {
@@ -157,6 +177,14 @@ export default function ShareChallengeModal({
     [challenge, shareUrl],
   );
 
+  const heroImage = useMemo(() => {
+    if (challenge.imageUrl && challenge.imageUrl.trim()) {
+      return challenge.imageUrl;
+    }
+    const key = (challenge.activity || "").toLowerCase().trim();
+    return ACTIVITY_IMAGES[key] || FALLBACK_IMAGE;
+  }, [challenge]);
+
   const [customMessage, setCustomMessage] = useState(defaultMessage);
 
   useEffect(() => {
@@ -165,7 +193,7 @@ export default function ShareChallengeModal({
 
   const handleMessageChange = (value: string) => {
     userEditedRef.current = true;
-    setCustomMessage(value.slice(0, 400));
+    setCustomMessage(value.slice(0, MESSAGE_LIMIT));
   };
 
   const fullText = useMemo(() => {
@@ -179,7 +207,6 @@ export default function ShareChallengeModal({
     [],
   );
 
-  // Fire onShared exactly once per modal open, on the first actual share action
   const logShare = useCallback(
     (method: string) => {
       if (hasLoggedRef.current) return;
@@ -221,15 +248,14 @@ export default function ShareChallengeModal({
     try {
       await navigator.share({
         title: `Join "${challenge.name}" on Doza`,
-        text: customMessage.trim(),
-        url: shareUrl,
+        text: fullText,
       });
       logShare("native");
     } catch (err: any) {
       if (err?.name !== "AbortError")
         console.warn("[share] native failed:", err);
     }
-  }, [canWebShare, customMessage, shareUrl, challenge.name, logShare]);
+  }, [canWebShare, fullText, challenge.name, logShare]);
 
   const openExternal = (url: string, method: string) => {
     window.open(url, "_blank", "noopener,noreferrer");
@@ -244,7 +270,7 @@ export default function ShareChallengeModal({
   const handleX = () =>
     openExternal(
       `https://twitter.com/intent/tweet?text=${encodeURIComponent(
-        customMessage.trim(),
+        stripShareUrl(customMessage, shareUrl),
       )}&url=${encodeURIComponent(shareUrl)}`,
       "x",
     );
@@ -257,7 +283,7 @@ export default function ShareChallengeModal({
     openExternal(
       `https://t.me/share/url?url=${encodeURIComponent(
         shareUrl,
-      )}&text=${encodeURIComponent(customMessage.trim())}`,
+      )}&text=${encodeURIComponent(stripShareUrl(customMessage, shareUrl))}`,
       "telegram",
     );
   const handleEmail = () =>
@@ -291,6 +317,7 @@ export default function ShareChallengeModal({
         className="bg-white w-full sm:max-w-md sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col h-full sm:h-auto sm:max-h-[90vh] border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* HEADER */}
         <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b bg-gradient-to-r from-emerald-50 to-teal-50 border-emerald-100">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 flex items-center justify-center shrink-0">
@@ -319,19 +346,52 @@ export default function ShareChallengeModal({
           </button>
         </div>
 
+        {/* HERO IMAGE */}
+        <div className="relative shrink-0 h-32 sm:h-40 overflow-hidden bg-emerald-700">
+          <img
+            src={heroImage}
+            alt={challenge.name}
+            loading="lazy"
+            className="w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-transparent" />
+          <div className="absolute bottom-0 left-0 right-0 p-3 sm:p-4 space-y-0.5">
+            <p className="text-white font-bold text-sm sm:text-base leading-tight line-clamp-2 tracking-tight">
+              {challenge.name}
+            </p>
+            <p className="text-emerald-200 text-[11px] font-semibold">
+              🎯 {challenge.targetValue} {challenge.targetUnit} ·{" "}
+              {challenge.activity}
+            </p>
+          </div>
+          {!challenge.isPublic && challenge.code && (
+            <span className="absolute top-2 right-2 text-[9px] font-black uppercase tracking-wider bg-amber-500 text-white px-2 py-0.5 rounded-full shadow">
+              Private
+            </span>
+          )}
+        </div>
+
+        {/* BODY */}
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           <div className="bg-emerald-50/40 border border-emerald-100 rounded-2xl p-3 space-y-2">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-700">
-              Message preview
-            </p>
-            <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed break-words">
-              {customMessage}
-            </p>
-            {!customMessage.includes(shareUrl) && (
-              <p className="text-[11px] text-emerald-700 font-semibold break-all">
-                {shareUrl}
+            <div className="flex items-center justify-between">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-700">
+                Message preview
               </p>
-            )}
+              <p className="text-[9px] text-emerald-600/70 font-semibold tabular-nums">
+                {customMessage.length}/{MESSAGE_LIMIT}
+              </p>
+            </div>
+            <div className="max-h-48 overflow-y-auto pr-1 custom-emerald-scrollbar">
+              <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed break-words">
+                {customMessage}
+              </p>
+              {!customMessage.includes(shareUrl) && (
+                <p className="text-[11px] text-emerald-700 font-semibold break-all mt-2">
+                  {shareUrl}
+                </p>
+              )}
+            </div>
           </div>
 
           <button
@@ -347,9 +407,9 @@ export default function ShareChallengeModal({
             <textarea
               value={customMessage}
               onChange={(e) => handleMessageChange(e.target.value)}
-              rows={5}
+              rows={9}
               placeholder="Add your own words…"
-              className="w-full resize-none px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 outline-none"
+              className="w-full resize-none px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 outline-none max-h-64 overflow-y-auto"
             />
           )}
 
@@ -459,12 +519,13 @@ export default function ShareChallengeModal({
               </button>
             </div>
             <p className="text-[10px] text-slate-500 mt-2 leading-relaxed">
-              Friends without an account land on sign-up. Once registered, they
-              open the Challenges tab and search <b>"{challenge.name}"</b>
+              <b>New friends</b> land on sign-up. <b>Already on Doza?</b> They
+              open the Challenges tab in the app and join{" "}
+              <b>"{challenge.name}"</b>
               {!challenge.isPublic && challenge.code ? (
                 <>
                   {" "}
-                  with the code <b>{challenge.code}</b>
+                  with code <b>{challenge.code}</b>
                 </>
               ) : null}
               .

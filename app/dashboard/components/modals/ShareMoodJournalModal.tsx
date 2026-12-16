@@ -1,4 +1,3 @@
-// app/dashboard/components/modals/ShareMoodJournalModal.tsx
 "use client";
 
 import React, {
@@ -24,7 +23,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/app/utils/utils";
 
-// ─── Brand SVGs (lucide has no official X or WhatsApp icons) ────
+// ─── Brand SVGs ────────────────────────────────────────
 function XIcon({
   size = 20,
   className,
@@ -38,7 +37,6 @@ function XIcon({
       height={size}
       viewBox="0 0 24 24"
       fill="currentColor"
-      xmlns="http://www.w3.org/2000/svg"
       className={className}
       aria-hidden
     >
@@ -60,7 +58,6 @@ function WhatsAppIcon({
       height={size}
       viewBox="0 0 24 24"
       fill="currentColor"
-      xmlns="http://www.w3.org/2000/svg"
       className={className}
       aria-hidden
     >
@@ -69,8 +66,12 @@ function WhatsAppIcon({
   );
 }
 
-// ─── Config ─────────────────────────────────────────────
+// ─── Config ────────────────────────────────────────────
 const SHARE_BASE_URL = "https://dozamedic.com";
+const APP_URL = "https://users.dozamedic.com";
+const REGISTER_URL = "https://dozamedic.com/registration/user";
+const FALLBACK_IMAGE = "/og-image.png";
+const MESSAGE_LIMIT = 1000;
 
 const SHARE_UTM = {
   utm_source: "mood_journal",
@@ -86,32 +87,87 @@ export type ShareStats = {
   medicCount: number;
 };
 
-// ─── Build a message from real stats ────────────────────
-function buildDefaultMessage(stats?: ShareStats): string {
+// ─── WhatsApp-friendly message builder ────────────────
+function buildDefaultMessage(stats?: ShareStats, shareUrl?: string): string {
+  const urlLine = shareUrl ? [`👉 ${shareUrl}`] : [];
+
   if (!stats || stats.total === 0) {
-    return "🧠 I'm journaling my mood daily with Doza — it's helping me understand my mental wellness better.\n\nStart your own free journey:";
+    return [
+      "📓 *Journal your mood with Doza Medic*",
+      "",
+      "_A simple daily check-in to understand your mental wellness better._",
+      "",
+      "━━━━━━━━━━━━━━",
+      "",
+      "✅ *Already on Doza?*",
+      `Open ${APP_URL} → Mood Journal → start your first check-in`,
+      "",
+      "🆕 *New to Doza?*",
+      `1️⃣ Sign up free → ${REGISTER_URL}`,
+      `2️⃣ Log in → ${APP_URL}`,
+      `3️⃣ Open Mood Journal → log how you feel today`,
+      "",
+      "📱 *Add Doza to your home screen*",
+      "• iPhone — Safari → Share → Add to Home Screen",
+      "• Android — Chrome → tap Install when prompted",
+      "",
+      ...urlLine,
+    ].join("\n");
   }
 
   const { streak, total, avg } = stats;
   const avgStr = Number.isFinite(avg) ? avg.toFixed(1) : "—";
+  const checkIns = `${total} check-in${total === 1 ? "" : "s"}`;
 
-  // Headline varies based on streak length so the message feels earned.
   let headline: string;
   if (streak >= 30) {
-    headline = `🔥 ${streak}-day journaling streak — going strong`;
+    headline = `🔥 *${streak}-day journaling streak* — going strong`;
   } else if (streak >= 7) {
-    headline = `🔥 ${streak}-day streak on my mood journal`;
+    headline = `🔥 *${streak}-day streak* on my mood journal`;
   } else if (streak >= 2) {
-    headline = `🌱 ${streak} days in a row journaling my mood`;
+    headline = `🌱 *${streak} days in a row* journaling my mood`;
   } else if (streak === 1) {
-    headline = `🌱 Day 1 of journaling my mood with Doza`;
+    headline = `🌱 *Day 1* of journaling my mood`;
   } else if (total >= 5) {
-    headline = `🧠 ${total} mood check-ins in the books`;
+    headline = `🧠 *${total} mood check-ins* in the books`;
   } else {
-    headline = `🧠 Journaling my mood with Doza`;
+    headline = `🧠 *Journaling my mood* with Doza`;
   }
 
-  return `${headline}\n\n📊 ${total} check-in${total === 1 ? "" : "s"} · ${avgStr}/6 avg mood\n\nIt's helping me understand my mental wellness better. Start your own free journey:`;
+  return [
+    "📓 *My mood journal on Doza Medic*",
+    "",
+    headline,
+    `📊 ${checkIns} · *${avgStr}/6* avg mood`,
+    "",
+    "_It's helping me understand my mental wellness better._",
+    "",
+    "━━━━━━━━━━━━━━",
+    "",
+    "✅ *Already on Doza?*",
+    `Open ${APP_URL} → Mood Journal → continue your journey`,
+    "",
+    "🆕 *New to Doza?*",
+    `1️⃣ Sign up free → ${REGISTER_URL}`,
+    `2️⃣ Log in → ${APP_URL}`,
+    `3️⃣ Open Mood Journal → start your first check-in`,
+    "",
+    "📱 *Add Doza to your home screen*",
+    "• iPhone — Safari → Share → Add to Home Screen",
+    "• Android — Chrome → tap Install when prompted",
+    "",
+    ...urlLine,
+  ].join("\n");
+}
+
+function stripShareUrl(text: string, url: string): string {
+  if (!text.includes(url)) return text;
+  return text
+    .split(url)
+    .join("")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 // ─── Modal ─────────────────────────────────────────────
@@ -124,23 +180,7 @@ export default function ShareMoodJournalModal({
 }) {
   const [copied, setCopied] = useState(false);
   const [showCustomize, setShowCustomize] = useState(false);
-
-  // Default message is recomputed from stats but only applied while the
-  // user hasn't touched the textarea. Once they edit, their text wins.
-  const defaultMessage = useMemo(() => buildDefaultMessage(stats), [stats]);
-  const [customMessage, setCustomMessage] = useState(defaultMessage);
   const userEditedRef = useRef(false);
-
-  useEffect(() => {
-    if (!userEditedRef.current) {
-      setCustomMessage(defaultMessage);
-    }
-  }, [defaultMessage]);
-
-  const handleMessageChange = (value: string) => {
-    userEditedRef.current = true;
-    setCustomMessage(value.slice(0, 280));
-  };
 
   const shareUrl = useMemo(() => {
     try {
@@ -152,10 +192,25 @@ export default function ShareMoodJournalModal({
     }
   }, []);
 
-  const fullText = useMemo(
-    () => `${customMessage.trim()}\n\n${shareUrl}`,
-    [customMessage, shareUrl],
+  const defaultMessage = useMemo(
+    () => buildDefaultMessage(stats, shareUrl),
+    [stats, shareUrl],
   );
+  const [customMessage, setCustomMessage] = useState(defaultMessage);
+
+  useEffect(() => {
+    if (!userEditedRef.current) setCustomMessage(defaultMessage);
+  }, [defaultMessage]);
+
+  const handleMessageChange = (value: string) => {
+    userEditedRef.current = true;
+    setCustomMessage(value.slice(0, MESSAGE_LIMIT));
+  };
+
+  const fullText = useMemo(() => {
+    const trimmed = customMessage.trim();
+    return trimmed.includes(shareUrl) ? trimmed : `${trimmed}\n\n${shareUrl}`;
+  }, [customMessage, shareUrl]);
 
   const canWebShare = useMemo(() => {
     if (typeof navigator === "undefined") return false;
@@ -181,76 +236,68 @@ export default function ShareMoodJournalModal({
     } catch {}
   }, []);
 
+  // ✅ FIX: URL is inside the text, same as the WhatsApp button.
+  // Receiving apps (WhatsApp, SMS, Instagram) will see the URL and render
+  // the OG preview. No separate `url` field to avoid duplication.
   const handleNativeShare = useCallback(async () => {
     if (!canWebShare) return;
     try {
       await navigator.share({
         title: "Journal your mood with Doza",
-        text: customMessage.trim(),
-        url: shareUrl,
+        text: fullText,
       });
     } catch (err: any) {
       if (err?.name !== "AbortError") {
         console.warn("[share] native share failed:", err);
       }
     }
-  }, [canWebShare, customMessage, shareUrl]);
+  }, [canWebShare, fullText]);
 
   const openExternal = useCallback((url: string) => {
     window.open(url, "_blank", "noopener,noreferrer");
   }, []);
 
-  const handleWhatsApp = () => {
+  const handleWhatsApp = () =>
     openExternal(`https://wa.me/?text=${encodeURIComponent(fullText)}`);
-  };
 
-  const handleX = () => {
+  const handleX = () =>
     openExternal(
       `https://twitter.com/intent/tweet?text=${encodeURIComponent(
-        customMessage.trim(),
+        stripShareUrl(customMessage, shareUrl),
       )}&url=${encodeURIComponent(shareUrl)}`,
     );
-  };
 
-  const handleFacebook = () => {
+  const handleFacebook = () =>
     openExternal(
       `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
         shareUrl,
       )}`,
     );
-  };
 
-  const handleTelegram = () => {
+  const handleTelegram = () =>
     openExternal(
       `https://t.me/share/url?url=${encodeURIComponent(
         shareUrl,
-      )}&text=${encodeURIComponent(customMessage.trim())}`,
+      )}&text=${encodeURIComponent(stripShareUrl(customMessage, shareUrl))}`,
     );
-  };
 
   const handleEmail = () => {
     const subject = "Journal your mood with Doza";
-    const body = `${customMessage.trim()}\n\nStart here: ${shareUrl}`;
     openExternal(
       `mailto:?subject=${encodeURIComponent(
         subject,
-      )}&body=${encodeURIComponent(body)}`,
+      )}&body=${encodeURIComponent(fullText)}`,
     );
   };
 
-  const handleSMS = () => {
+  const handleSMS = () =>
     openExternal(`sms:?&body=${encodeURIComponent(fullText)}`);
-  };
 
   const handleInstagram = () => {
-    if (canWebShare) {
-      handleNativeShare();
-    } else {
-      copyToClipboard(fullText);
-    }
+    if (canWebShare) handleNativeShare();
+    else copyToClipboard(fullText);
   };
 
-  // Short headline shown under the modal title
   const headline = useMemo(() => {
     if (!stats || stats.total === 0) {
       return "Inspire a friend to start journaling";
@@ -278,7 +325,7 @@ export default function ShareMoodJournalModal({
         className="bg-white w-full sm:max-w-md sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col h-full sm:h-auto sm:max-h-[90vh] border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
+        {/* HEADER */}
         <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b bg-gradient-to-r from-emerald-50 to-teal-50 border-emerald-100">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 flex items-center justify-center shrink-0">
@@ -307,22 +354,48 @@ export default function ShareMoodJournalModal({
           </button>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {/* Message preview */}
-          <div className="bg-emerald-50/40 border border-emerald-100 rounded-2xl p-3 space-y-2">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-700">
-              Message preview
+        {/* HERO IMAGE — og-image.png */}
+        <div className="relative shrink-0 h-32 sm:h-40 overflow-hidden bg-emerald-700">
+          <img
+            src={FALLBACK_IMAGE}
+            alt="Doza Medic"
+            loading="lazy"
+            className="w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-transparent" />
+          <div className="absolute bottom-0 left-0 right-0 p-3 sm:p-4 space-y-0.5">
+            <p className="text-white font-bold text-sm sm:text-base leading-tight tracking-tight">
+              Your mood journal
             </p>
-            <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
-              {customMessage.trim()}
-            </p>
-            <p className="text-[11px] text-emerald-700 font-semibold break-all">
-              {shareUrl}
+            <p className="text-emerald-200 text-[11px] font-semibold">
+              📓 Mental wellness · Doza Medic
             </p>
           </div>
+        </div>
 
-          {/* Customize toggle */}
+        {/* BODY */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="bg-emerald-50/40 border border-emerald-100 rounded-2xl p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-700">
+                Message preview
+              </p>
+              <p className="text-[9px] text-emerald-600/70 font-semibold tabular-nums">
+                {customMessage.length}/{MESSAGE_LIMIT}
+              </p>
+            </div>
+            <div className="max-h-48 overflow-y-auto pr-1 custom-emerald-scrollbar">
+              <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed break-words">
+                {customMessage}
+              </p>
+              {!customMessage.includes(shareUrl) && (
+                <p className="text-[11px] text-emerald-700 font-semibold break-all mt-2">
+                  {shareUrl}
+                </p>
+              )}
+            </div>
+          </div>
+
           <button
             type="button"
             onClick={() => setShowCustomize((v) => !v)}
@@ -336,25 +409,22 @@ export default function ShareMoodJournalModal({
             <textarea
               value={customMessage}
               onChange={(e) => handleMessageChange(e.target.value)}
-              rows={4}
+              rows={9}
               placeholder="Add your own words…"
-              className="w-full resize-none px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 outline-none"
+              className="w-full resize-none px-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 outline-none max-h-64 overflow-y-auto"
             />
           )}
 
-          {/* Native share */}
           {canWebShare && (
             <button
               type="button"
               onClick={handleNativeShare}
               className="w-full min-h-12 inline-flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-sm font-bold rounded-xl hover:from-emerald-700 hover:to-teal-700 transition-colors shadow-sm"
             >
-              <Share2 size={16} />
-              Share via…
+              <Share2 size={16} /> Share via…
             </button>
           )}
 
-          {/* Platform grid */}
           <div>
             <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
               Or choose a platform
@@ -411,7 +481,6 @@ export default function ShareMoodJournalModal({
             </div>
           </div>
 
-          {/* Instagram hint */}
           <div className="flex items-start gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded-xl">
             <Instagram size={12} className="text-amber-600 shrink-0 mt-0.5" />
             <p className="text-[11px] text-amber-800 leading-relaxed">
@@ -422,7 +491,6 @@ export default function ShareMoodJournalModal({
             </p>
           </div>
 
-          {/* Copy link row */}
           <div>
             <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-2">
               Or share the link
@@ -452,10 +520,17 @@ export default function ShareMoodJournalModal({
                 )}
               </button>
             </div>
+            <p className="text-[10px] text-slate-500 mt-2 leading-relaxed">
+              <b>New friends</b> land on Doza's home page.{" "}
+              <b>Already on Doza?</b> They log in at{" "}
+              <span className="font-semibold text-emerald-700">
+                users.dozamedic.com
+              </span>{" "}
+              and open the Mood Journal tab.
+            </p>
           </div>
         </div>
 
-        {/* Footer */}
         <div className="shrink-0 border-t border-slate-100 bg-white px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <p className="text-center text-[10px] text-slate-500">
             Every share helps someone start their wellness journey 💚

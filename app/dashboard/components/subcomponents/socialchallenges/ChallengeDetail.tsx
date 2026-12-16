@@ -59,8 +59,8 @@ import ShareChallengeModal from "./ShareChallengesModal";
 import { WorkoutSummary } from "./workout/WorkoutSummary";
 import { ChallengeDailyBreakdown } from "./ChallengeDailyBreakdown";
 import { ChallengeProgressBars } from "./ChallengeProgressBars";
-import { ShareProgressModal } from "./ShareProgressModal";
 import { useOptimisticComments } from "@/app/dashboard/hooks/useOptimisticComments";
+import { ShareProgressModal } from "./ShareProgressModal";
 
 const FOCUS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2";
@@ -1299,6 +1299,7 @@ export function ChallengeDetail({
               description: challenge.description,
               isPublic: challenge.isPublic,
               code: (challenge as any).code ?? null,
+              imageUrl: (challenge as any).imageUrl ?? null,
             }}
             userId={user.id}
             onShared={handleShared}

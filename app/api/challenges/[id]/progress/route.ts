@@ -12,7 +12,15 @@ const progressSchema = z.object({
   sessionId: z.string().optional(),
 });
 
-const MAX_DELTA_PER_CALL = 500;
+const MAX_DELTA_GPS = 500;
+const MAX_DELTA_REP = 3000;
+const REP_ACTIVITIES = new Set([
+  "pushups",
+  "sitps",
+  "situps",
+  "squats",
+  "pullups",
+]);
 
 export async function POST(
   request: NextRequest,
@@ -71,13 +79,21 @@ export async function POST(
     const oldProgress = challenge.participants[uid].progress || 0;
     const progressIncrease = progress - oldProgress;
 
-    if (progressIncrease > MAX_DELTA_PER_CALL) {
+    const isRep = REP_ACTIVITIES.has(
+      String(challenge.activity || "").toLowerCase(),
+    );
+    const maxDelta = isRep ? MAX_DELTA_REP : MAX_DELTA_GPS;
+
+    if (progressIncrease > maxDelta) {
       logger.warn(
-        { uid, challengeId: id, oldProgress, progress },
+        { uid, challengeId: id, oldProgress, progress, maxDelta },
         "Progress delta exceeds cap",
       );
       return NextResponse.json(
-        { success: false, error: "Progress increase is too large" },
+        {
+          success: false,
+          error: `Progress increase is too large (max ${maxDelta} per save)`,
+        },
         { status: 400 },
       );
     }

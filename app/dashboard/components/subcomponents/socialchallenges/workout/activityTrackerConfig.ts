@@ -20,6 +20,8 @@ export interface ActivityTrackerConfig {
   muscleGroup?: string;
   defaultIncrement?: number;
   repLabel?: string;
+  cameraAngle?: "side" | "front";
+  hasAutoAnalyzer?: boolean;
 }
 
 export const GPS_ACTIVITIES = [
@@ -83,6 +85,8 @@ export const ACTIVITY_TRACKER_CONFIG: Record<string, ActivityTrackerConfig> = {
     muscleGroup: "Chest · Arms · Core",
     defaultIncrement: 5,
     repLabel: "reps",
+    cameraAngle: "side",
+    hasAutoAnalyzer: true,
   },
   sitps: {
     kind: "reps",
@@ -93,6 +97,8 @@ export const ACTIVITY_TRACKER_CONFIG: Record<string, ActivityTrackerConfig> = {
     muscleGroup: "Core · Abs",
     defaultIncrement: 5,
     repLabel: "reps",
+    cameraAngle: "side",
+    hasAutoAnalyzer: true,
   },
   situps: {
     kind: "reps",
@@ -103,6 +109,8 @@ export const ACTIVITY_TRACKER_CONFIG: Record<string, ActivityTrackerConfig> = {
     muscleGroup: "Core · Abs",
     defaultIncrement: 5,
     repLabel: "reps",
+    cameraAngle: "side",
+    hasAutoAnalyzer: true,
   },
   squats: {
     kind: "reps",
@@ -113,6 +121,8 @@ export const ACTIVITY_TRACKER_CONFIG: Record<string, ActivityTrackerConfig> = {
     muscleGroup: "Legs · Glutes",
     defaultIncrement: 5,
     repLabel: "reps",
+    cameraAngle: "side",
+    hasAutoAnalyzer: true,
   },
   pullups: {
     kind: "reps",
@@ -123,6 +133,8 @@ export const ACTIVITY_TRACKER_CONFIG: Record<string, ActivityTrackerConfig> = {
     muscleGroup: "Back · Biceps",
     defaultIncrement: 1,
     repLabel: "reps",
+    cameraAngle: "side",
+    hasAutoAnalyzer: false, // manual only for v1
   },
 };
 
