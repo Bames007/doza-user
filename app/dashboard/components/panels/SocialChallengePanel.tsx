@@ -167,6 +167,12 @@ export default function SocialChallengesPanel() {
               setMonthFilter("all");
             }}
             resultCount={filteredCount}
+            extraActivities={Array.from(
+              new Set([
+                ...myChallenges.map((c) => c.activity),
+                ...discoverChallenges.map((c) => c.activity),
+              ]),
+            )}
           />
         )}
 

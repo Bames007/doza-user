@@ -13,10 +13,9 @@ export type TrackerKind = "gps" | "reps";
 export interface ActivityTrackerConfig {
   kind: TrackerKind;
   icon: LucideIcon;
-
-  gradient: string; // tailwind "from-X to-Y"
-  accent: string; // accent text colour e.g. "text-emerald-400"
-  label: string; // "Run", "Push-up"
+  gradient: string;
+  accent: string;
+  label: string;
   muscleGroup?: string;
   defaultIncrement?: number;
   repLabel?: string;
@@ -88,18 +87,6 @@ export const ACTIVITY_TRACKER_CONFIG: Record<string, ActivityTrackerConfig> = {
     cameraAngle: "side",
     hasAutoAnalyzer: true,
   },
-  sitps: {
-    kind: "reps",
-    icon: ActivityIcon,
-    gradient: "from-rose-500 to-pink-600",
-    accent: "text-rose-400",
-    label: "Sit-up",
-    muscleGroup: "Core · Abs",
-    defaultIncrement: 5,
-    repLabel: "reps",
-    cameraAngle: "side",
-    hasAutoAnalyzer: true,
-  },
   situps: {
     kind: "reps",
     icon: ActivityIcon,
@@ -134,25 +121,22 @@ export const ACTIVITY_TRACKER_CONFIG: Record<string, ActivityTrackerConfig> = {
     defaultIncrement: 1,
     repLabel: "reps",
     cameraAngle: "side",
-    hasAutoAnalyzer: false, // manual only for v1
+    hasAutoAnalyzer: false,
   },
 };
 
-/**
- * Resolves the tracker config for a challenge activity.
- *
- * If the activity is a known key, returns its entry.
- * If the activity is "other" or empty, returns a generic Workout fallback.
- * If the activity is an unknown string like "calf_raises", prettifies it
- * → "Calf Raises" so the user sees their real activity name, not "Other".
- */
-export function getTrackerConfig(activity: string): ActivityTrackerConfig {
+// "sitps" is a legacy typo present in older challenge records — normalize
+// it to "situps" everywhere so both keys resolve to the same config.
+function normalizeKey(activity: string) {
   const key = (activity ?? "").toLowerCase().trim();
+  return key === "sitps" ? "situps" : key;
+}
+
+export function getTrackerConfig(activity: string): ActivityTrackerConfig {
+  const key = normalizeKey(activity);
   const known = ACTIVITY_TRACKER_CONFIG[key];
   if (known) return known;
 
-  // "other" is a legitimate choice from the create form but doesn't name
-  // the activity — use a neutral "Workout" label instead of showing "other".
   const label =
     !key || key === "other"
       ? "Workout"
@@ -173,6 +157,7 @@ export function getTrackerConfig(activity: string): ActivityTrackerConfig {
 }
 
 export const isGpsActivity = (a: string) =>
-  (GPS_ACTIVITIES as readonly string[]).includes(a);
+  (GPS_ACTIVITIES as readonly string[]).includes(normalizeKey(a));
+
 export const isRepActivity = (a: string) =>
-  (REP_ACTIVITIES as readonly string[]).includes(a);
+  (REP_ACTIVITIES as readonly string[]).includes(normalizeKey(a));

@@ -24,7 +24,13 @@ export function useRepCounter({
   onRepRef.current = onRep;
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      // Clear so idle preview frames can't feed a stale analyzer.
+      analyzerRef.current = null;
+      stateRef.current = null;
+      setHasAnalyzer(false);
+      return;
+    }
     const analyzer = getAnalyzer(activity);
     analyzerRef.current = analyzer;
     stateRef.current = analyzer ? analyzer.initial() : null;

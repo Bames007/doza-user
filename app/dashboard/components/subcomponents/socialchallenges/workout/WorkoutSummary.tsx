@@ -66,7 +66,6 @@ const GRADIENT_HEX: Record<string, [string, string]> = {
   cycling: ["#f59e0b", "#f97316"],
   swimming: ["#06b6d4", "#2563eb"],
   pushups: ["#8b5cf6", "#7c3aed"],
-  sitps: ["#f43f5e", "#db2777"],
   situps: ["#f43f5e", "#db2777"],
   squats: ["#f59e0b", "#eab308"],
   pullups: ["#6366f1", "#2563eb"],

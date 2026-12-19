@@ -11,6 +11,7 @@ export function ActivityWorkoutRouter({
   onToggleVoice,
   initialPosition,
   onStop,
+  onCancel,
 }: {
   activity: string;
   challengeName: string;
@@ -18,6 +19,7 @@ export function ActivityWorkoutRouter({
   onToggleVoice: () => void;
   initialPosition?: { lat: number; lng: number } | null;
   onStop: (session: WorkoutSnapshot) => void;
+  onCancel?: () => void;
 }) {
   const config = getTrackerConfig(activity);
   if (config.kind === "gps") {
@@ -39,6 +41,7 @@ export function ActivityWorkoutRouter({
       voiceEnabled={voiceEnabled}
       onToggleVoice={onToggleVoice}
       onStop={onStop}
+      onCancel={onCancel}
     />
   );
 }

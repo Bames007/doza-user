@@ -1,6 +1,6 @@
 // app/dashboard/components/subcomponents/socialchallenges/ChallengeSearch.tsx
 import { motion, AnimatePresence } from "framer-motion";
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import {
   Search,
   Activity,
@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/app/utils/utils";
 import { activityOptions } from "@/app/types/challengeConstant";
+import { getTrackerConfig } from "./workout/activityTrackerConfig";
 
 const FOCUS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2";
@@ -31,13 +32,17 @@ const getActivityIcon = (value: string) => {
       return <Bike {...props} />;
     case "pushups":
     case "situps":
+    case "sitps":
     case "squats":
     case "pullups":
       return <Dumbbell {...props} />;
     case "swimming":
       return <Waves {...props} />;
-    default:
-      return <Zap {...props} />;
+    default: {
+      const cfg = getTrackerConfig(value);
+      const Icon = cfg.icon;
+      return <Icon {...props} />;
+    }
   }
 };
 
@@ -50,6 +55,7 @@ export function ChallengeSearch({
   onMonthChange,
   onReset,
   resultCount,
+  extraActivities = [],
 }: {
   search: string;
   onSearchChange: (v: string) => void;
@@ -59,7 +65,28 @@ export function ChallengeSearch({
   onMonthChange: (v: string) => void;
   onReset: () => void;
   resultCount: number;
+  extraActivities?: string[];
 }) {
+  // Merge the built-in list with any custom activities present in the
+  // challenge list, deduped by value.
+  const mergedActivities = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { value: string; label: string }[] = [];
+    for (const a of activityOptions) {
+      const v = (a.value ?? "").toLowerCase().trim();
+      if (!v || seen.has(v)) continue;
+      seen.add(v);
+      out.push({ value: v, label: a.label });
+    }
+    for (const raw of extraActivities) {
+      const v = (raw ?? "").toLowerCase().trim();
+      if (!v || seen.has(v)) continue;
+      seen.add(v);
+      out.push({ value: v, label: getTrackerConfig(raw).label });
+    }
+    return out;
+  }, [extraActivities]);
+
   return (
     <motion.div
       initial={{ opacity: 0, y: -8 }}
@@ -67,10 +94,8 @@ export function ChallengeSearch({
       transition={{ type: "spring", damping: 22, stiffness: 300 }}
       className="space-y-2"
     >
-      {/* Controls bar */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-2">
         <div className="flex flex-col lg:flex-row lg:items-center gap-2">
-          {/* Search input */}
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
             <input
@@ -86,7 +111,6 @@ export function ChallengeSearch({
             />
           </div>
 
-          {/* Filters + desktop reset */}
           <div className="grid grid-cols-2 lg:flex lg:items-center gap-2">
             <CustomSelectFilter
               icon={<Activity className="w-4 h-4 text-emerald-600" />}
@@ -95,10 +119,7 @@ export function ChallengeSearch({
               onChange={onActivityChange}
               options={[
                 { value: "", label: "All Activities" },
-                ...activityOptions.map((a) => ({
-                  value: a.value,
-                  label: a.label,
-                })),
+                ...mergedActivities,
               ]}
               isActivity={true}
             />
@@ -132,7 +153,6 @@ export function ChallengeSearch({
         </div>
       </div>
 
-      {/* Sub-bar */}
       <div className="flex items-center justify-between px-1">
         <span className="text-[11px] sm:text-xs text-slate-500 font-medium">
           <span className="font-bold text-slate-900">{resultCount}</span>{" "}
@@ -163,7 +183,9 @@ function CustomSelectFilter({
   isActivity,
 }: any) {
   const [isOpen, setIsOpen] = useState(false);
+  const [highlighted, setHighlighted] = useState(-1);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   const selectedOption = options.find((o: any) => o.value === value);
   const displayLabel = selectedOption?.label || "All";
@@ -182,11 +204,54 @@ function CustomSelectFilter({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
+  useEffect(() => {
+    if (isOpen) {
+      const idx = options.findIndex((o: any) => o.value === value);
+      setHighlighted(idx >= 0 ? idx : 0);
+    }
+  }, [isOpen, options, value]);
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (!isOpen) {
+      if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        setIsOpen(true);
+      }
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setIsOpen(false);
+      buttonRef.current?.focus();
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHighlighted((h) => Math.min(options.length - 1, h + 1));
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHighlighted((h) => Math.max(0, h - 1));
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (highlighted >= 0 && highlighted < options.length) {
+        onChange(options[highlighted].value);
+        setIsOpen(false);
+      }
+      return;
+    }
+  };
+
   return (
     <div className="relative lg:w-44" ref={dropdownRef}>
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setIsOpen(!isOpen)}
+        onKeyDown={handleKeyDown}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         className={cn(
@@ -228,8 +293,9 @@ function CustomSelectFilter({
             role="listbox"
             className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg p-1 z-50 max-h-64 overflow-y-auto custom-emerald-scrollbar"
           >
-            {options.map((opt: any) => {
+            {options.map((opt: any, i: number) => {
               const isSelected = opt.value === value;
+              const isHighlighted = i === highlighted;
               const optIcon =
                 isActivity && opt.value ? getActivityIcon(opt.value) : null;
 
@@ -239,6 +305,7 @@ function CustomSelectFilter({
                   type="button"
                   role="option"
                   aria-selected={isSelected}
+                  onMouseEnter={() => setHighlighted(i)}
                   onClick={() => {
                     onChange(opt.value);
                     setIsOpen(false);
@@ -247,7 +314,9 @@ function CustomSelectFilter({
                     "w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-semibold text-left transition-colors",
                     isSelected
                       ? "bg-emerald-600 text-white"
-                      : "text-slate-700 hover:bg-emerald-50 hover:text-emerald-900",
+                      : isHighlighted
+                        ? "bg-emerald-50 text-emerald-900"
+                        : "text-slate-700 hover:bg-emerald-50 hover:text-emerald-900",
                     FOCUS,
                   )}
                 >

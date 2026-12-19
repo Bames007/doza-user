@@ -1,8 +1,8 @@
 // app/dashboard/components/subcomponents/socialchallenges/ChallengeCard.tsx
 import { motion } from "framer-motion";
 import { Trophy, Globe, Lock, Target, Users, Flame } from "lucide-react";
-import { activityOptions } from "@/app/types/challengeConstant";
 import { getChallengeImage } from "./challengeImages";
+import { getTrackerConfig } from "./workout/activityTrackerConfig";
 import { cn } from "@/app/utils/utils";
 
 export function ChallengeCard({
@@ -25,13 +25,12 @@ export function ChallengeCard({
 
   const rawProgress = challenge.participants?.[user?.id || ""]?.progress;
   const userProgress = typeof rawProgress === "number" ? rawProgress : 0;
-  // ✅ divide-by-zero guard
   const percent =
     typeof rawProgress === "number" && challenge.targetValue > 0
       ? Math.min(100, (userProgress / challenge.targetValue) * 100)
       : 0;
 
-  const activity = activityOptions.find((a) => a.value === challenge.activity);
+  const trackerConfig = getTrackerConfig(challenge.activity);
   const image = getChallengeImage(challenge);
 
   const statusBadge = isActive ? (
@@ -101,7 +100,7 @@ export function ChallengeCard({
 
         <div className="absolute bottom-0 left-0 right-0 p-4 sm:p-5 space-y-1.5">
           <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-emerald-200 bg-emerald-500/25 border border-emerald-400/40 backdrop-blur-md px-2 py-0.5 rounded-md">
-            {activity?.label || challenge.activity}
+            {trackerConfig.label}
           </span>
           <h3 className="text-lg sm:text-xl font-bold text-white leading-tight line-clamp-1">
             {challenge.name}

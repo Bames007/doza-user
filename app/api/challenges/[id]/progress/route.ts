@@ -14,13 +14,7 @@ const progressSchema = z.object({
 
 const MAX_DELTA_GPS = 500;
 const MAX_DELTA_REP = 3000;
-const REP_ACTIVITIES = new Set([
-  "pushups",
-  "sitps",
-  "situps",
-  "squats",
-  "pullups",
-]);
+const REP_ACTIVITIES = new Set(["pushups", "situps", "squats", "pullups"]);
 
 export async function POST(
   request: NextRequest,

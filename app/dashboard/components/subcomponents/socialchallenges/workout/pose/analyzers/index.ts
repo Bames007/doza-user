@@ -7,7 +7,6 @@ const ANALYZERS: Record<string, ExerciseAnalyzer> = {
   pushups: pushupAnalyzer,
   squats: squatAnalyzer,
   situps: situpAnalyzer,
-  sitps: situpAnalyzer,
 };
 
 export function getAnalyzer(activity: string): ExerciseAnalyzer | null {

@@ -1134,6 +1134,7 @@ export function ChallengeDetail({
             setLiveOpen(false);
             setPendingSession(snapshot);
           }}
+          onCancel={() => setLiveOpen(false)}
         />
       )}
 

@@ -53,7 +53,6 @@ const getActivityIcon = (value: string) => {
     case "cycling":
       return <Bike {...props} />;
     case "pushups":
-    case "sitps":
     case "situps":
     case "squats":
     case "pullups":
