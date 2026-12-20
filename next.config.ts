@@ -20,19 +20,7 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "randomuser.me" },
     ],
   },
-  webpack: (config, { isServer }) => {
-    if (!isServer) {
-      config.ignoreWarnings = [
-        ...(config.ignoreWarnings || []),
-        {
-          module: /@mediapipe\/tasks-vision/,
-          message:
-            /Critical dependency: the request of a dependency is an expression/,
-        },
-      ];
-    }
-    return config;
-  },
+  turbopack: {},
 };
 
 export default nextConfig;
