@@ -8,6 +8,7 @@ const nextConfig: NextConfig = {
     "@firebase/app",
     "@firebase/auth",
     "@firebase/util",
+    "@mediapipe/tasks-vision",
   ],
   transpilePackages: ["pdfjs-dist"],
   images: {
@@ -18,6 +19,19 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "source.unsplash.com" },
       { protocol: "https", hostname: "randomuser.me" },
     ],
+  },
+  webpack: (config, { isServer }) => {
+    if (!isServer) {
+      config.ignoreWarnings = [
+        ...(config.ignoreWarnings || []),
+        {
+          module: /@mediapipe\/tasks-vision/,
+          message:
+            /Critical dependency: the request of a dependency is an expression/,
+        },
+      ];
+    }
+    return config;
   },
 };
 

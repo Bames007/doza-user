@@ -47,8 +47,10 @@ const emergencyContactSchema = z.object({
   relationship: z.string().min(1, "Required"),
 });
 
+// NOTE: `displayName` is intentionally NOT here.
+// Users cannot edit their full name — it's set at signup and displayed
+// read-only below.
 const profileSchema = z.object({
-  displayName: z.string().min(1, "Name is required"),
   phone: z.string().optional(),
   dateOfBirth: z.string().optional(),
   gender: z.enum(["male", "female", "other", "prefer-not-to-say"]).optional(),
@@ -226,17 +228,17 @@ export default function ProfilePanel() {
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-4">
-                  <InputGroup
-                    label="Full Name"
-                    error={errors.displayName?.message}
-                  >
+                  {/* Read-only full name — set at signup, cannot be changed */}
+                  <InputGroup label="Full Name">
                     <User size={18} className="text-emerald-600 shrink-0" />
-                    <input
-                      {...register("displayName")}
-                      placeholder="Enter your name"
-                      className="bg-transparent outline-none w-full text-base sm:text-sm font-medium text-emerald-900 placeholder:text-emerald-700/30"
-                    />
+                    <span className="text-base sm:text-sm font-medium text-emerald-900 truncate">
+                      {profile?.fullName ||
+                        profile?.displayName ||
+                        profile?.name ||
+                        "—"}
+                    </span>
                   </InputGroup>
+
                   <InputGroup label="Phone Number">
                     <Phone size={18} className="text-emerald-600 shrink-0" />
                     <input
@@ -462,7 +464,7 @@ export default function ProfilePanel() {
             {isSaving ? (
               <Loader2 className="animate-spin" size={16} />
             ) : (
-              <Save size={16} />
+              <Plus size={16} />
             )}
             <span>{isSaving ? "Saving…" : "Save Changes"}</span>
           </button>

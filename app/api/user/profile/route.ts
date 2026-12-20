@@ -5,9 +5,17 @@ import { adminDb } from "@/app/utils/firebaseAdmin";
 import { z } from "zod";
 import logger from "@/app/utils/logger";
 
+// NOTE: `displayName` is intentionally NOT here.
+// Full name is read-only for users — it's set at signup and cannot be
+// changed through this endpoint.
 const profileUpdateSchema = z.object({
-  displayName: z.string().optional(),
   phone: z.string().optional(),
+  dateOfBirth: z.string().optional(),
+  gender: z.enum(["male", "female", "other", "prefer-not-to-say"]).optional(),
+  bloodGroup: z.string().optional(),
+  height: z.number().positive().optional(),
+  weight: z.number().positive().optional(),
+  avatarId: z.string().optional(),
   emergencyContacts: z
     .array(
       z.object({
@@ -23,7 +31,6 @@ const profileUpdateSchema = z.object({
 export async function GET(request: NextRequest) {
   let uid: string | null = null;
   try {
-    // verifySessionCookie extracts and verifies the session cookie
     uid = await verifySessionCookie(request);
     if (!uid) {
       logger.warn("Profile GET: Missing or invalid session cookie");
@@ -38,7 +45,15 @@ export async function GET(request: NextRequest) {
     const profile = snapshot.val() || {};
 
     if (!profile.emergencyContacts) profile.emergencyContacts = [];
-    const fullName = `${profile.fname || ""} ${profile.lname || ""}`.trim();
+
+    // fullName comes from what was set at signup. Legacy records store
+    // fname/lname; newer ones may have displayName or name. Fall through
+    // until one produces a value.
+    const fullName =
+      `${profile.fname || ""} ${profile.lname || ""}`.trim() ||
+      (profile.displayName && String(profile.displayName).trim()) ||
+      (profile.name && String(profile.name).trim()) ||
+      "";
 
     logger.info({ uid }, "Profile fetched successfully");
     return NextResponse.json({ success: true, data: { ...profile, fullName } });

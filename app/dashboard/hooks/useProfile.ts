@@ -18,35 +18,33 @@ export interface UserInfo {
 }
 
 export function useUser() {
-  // 1. Server‑provided user from context (e.g., after login)
   const contextUser = useUserContext();
 
-  if (contextUser) {
-    return {
-      user: {
-        id: contextUser.id,
-        email: contextUser.email,
-        fullName: contextUser.fullName,
-        avatar: contextUser.avatar || null,
-        subscription: contextUser.subscription,
-        profile: contextUser.profile || {},
-      } as UserInfo,
-      isLoading: false,
-      error: null,
-      mutateProfile: undefined,
-    };
-  }
+  // Always subscribe to SWR. Context is only a first-paint fallback —
+  // SWR data wins as soon as it lands, so profile edits show up without
+  // a hard refresh.
+  const {
+    data,
+    error,
+    isLoading: swrLoading,
+    mutate,
+  } = useSWR("/api/user/profile", authFetcher, {
+    dedupingInterval: 300_000,
+    revalidateOnFocus: false,
+  });
 
-  // 2. Fallback: client‑side Firebase Auth + SWR profile fetch
+  // Fallback path for users with no dashboard context (shouldn't happen
+  // inside DashboardClientWrapper, but harmless outside it).
   const [authUser, setAuthUser] = useState<{
     uid: string;
     email: string | null;
     displayName: string | null;
     photoURL: string | null;
   } | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
+  const [authLoading, setAuthLoading] = useState(!contextUser);
 
   useEffect(() => {
+    if (contextUser) return;
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user) {
         setAuthUser({
@@ -61,36 +59,34 @@ export function useUser() {
       setAuthLoading(false);
     });
     return () => unsubscribe();
-  }, []);
+  }, [contextUser]);
 
-  const {
-    data,
-    error,
-    isLoading: profileLoading,
-    mutate,
-  } = useSWR(authUser ? "/api/user/profile" : null, authFetcher, {
-    dedupingInterval: 300_000,
-    revalidateOnFocus: false,
-  });
+  // Prefer SWR profile; fall back to whatever the SSR context handed us.
+  const profile: Record<string, any> = data?.success
+    ? data.data
+    : contextUser?.profile || {};
 
-  const profile = data?.success ? data.data : {};
-
-  // Build fullName from multiple possible sources
+  // Build fullName, preferring the freshest source available:
+  //   1. server-computed profile.fullName (already prefers displayName)
+  //   2. profile.displayName (client-side safety net)
+  //   3. legacy fname/lname
+  //   4. profile.name
+  //   5. context snapshot
   let fullName = "User";
   if (profile.fullName) {
     fullName = profile.fullName;
-  } else if (profile.fname || profile.lname) {
-    fullName = `${profile.fname || ""} ${profile.lname || ""}`.trim();
   } else if (profile.displayName) {
     fullName = profile.displayName;
+  } else if (profile.fname || profile.lname) {
+    fullName = `${profile.fname || ""} ${profile.lname || ""}`.trim();
   } else if (profile.name) {
     fullName = profile.name;
-  } else if (authUser?.displayName) {
-    fullName = authUser.displayName;
+  } else if (contextUser?.fullName) {
+    fullName = contextUser.fullName;
   }
 
-  // Build avatar URL
-  let avatar: string | null = null;
+  // Avatar — fresh profile data wins over context.
+  let avatar: string | null = contextUser?.avatar || null;
   if (profile.avatarId) {
     avatar = `/assets/avatars/${profile.avatarId}.jpg`;
   } else if (profile.selectedImage) {
@@ -99,20 +95,24 @@ export function useUser() {
     avatar = authUser.photoURL;
   }
 
-  const user: UserInfo | null = authUser
-    ? {
-        id: authUser.uid,
-        email: authUser.email,
-        fullName,
-        avatar,
-        subscription: profile.subscription,
-        profile,
-      }
-    : null;
+  const userId = contextUser?.id || authUser?.uid || "";
+  const userEmail = contextUser?.email ?? authUser?.email ?? null;
+
+  const user: UserInfo | null =
+    contextUser || authUser || data?.success
+      ? {
+          id: userId,
+          email: userEmail,
+          fullName,
+          avatar,
+          subscription: contextUser?.subscription ?? profile.subscription,
+          profile,
+        }
+      : null;
 
   return {
     user,
-    isLoading: authLoading || profileLoading,
+    isLoading: contextUser ? false : swrLoading || authLoading,
     error,
     mutateProfile: mutate,
   };

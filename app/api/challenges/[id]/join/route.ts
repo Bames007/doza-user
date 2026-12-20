@@ -39,24 +39,28 @@ export async function POST(
   const challengeRef = adminDb.ref(`doza/challenges/${id}`);
 
   try {
-    await challengeRef.transaction((challenge) => {
-      if (!challenge) throw new Error("not_found");
-      // ✅ only reject when explicitly false
-      if (challenge.isPublic === false) throw new Error("private");
-      if (challenge.participants?.[uid]) throw new Error("already_joined");
+    await challengeRef.transaction(
+      (challenge) => {
+        if (!challenge) throw new Error("not_found");
+        // ✅ only reject when explicitly false
+        if (challenge.isPublic === false) throw new Error("private");
+        if (challenge.participants?.[uid]) throw new Error("already_joined");
 
-      challenge.participants = challenge.participants || {};
-      challenge.participants[uid] = {
-        userId: uid,
-        name: profile.name,
-        photo: profile.photo,
-        joinedAt: Date.now(),
-        progress: 0,
-        completed: false,
-      };
-      challenge.participantCount = Object.keys(challenge.participants).length;
-      return challenge;
-    });
+        challenge.participants = challenge.participants || {};
+        challenge.participants[uid] = {
+          userId: uid,
+          name: profile.name,
+          photo: profile.photo,
+          joinedAt: Date.now(),
+          progress: 0,
+          completed: false,
+        };
+        challenge.participantCount = Object.keys(challenge.participants).length;
+        return challenge;
+      },
+      undefined,
+      false,
+    );
 
     return NextResponse.json({ success: true });
   } catch (err) {

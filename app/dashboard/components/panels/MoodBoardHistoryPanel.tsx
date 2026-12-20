@@ -33,6 +33,7 @@ import {
   ArrowRight,
   ActivityIcon,
   Share2,
+  Plus,
 } from "lucide-react";
 import { useDashboard } from "../../DashboardContext";
 import { useUserContext } from "../../UserContext";
@@ -849,7 +850,7 @@ export default function MoodJournalPanel() {
                     </>
                   ) : (
                     <>
-                      <Check size={16} strokeWidth={3} />
+                      <Plus size={16} strokeWidth={3} />
                       {todayEntry ? "Save changes" : "Save today's entry"}
                     </>
                   )}

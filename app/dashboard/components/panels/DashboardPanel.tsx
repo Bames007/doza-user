@@ -1605,11 +1605,11 @@ function MoodBoard({
               </>
             ) : saved ? (
               <>
-                <Check size={16} /> Save changes
+                <Plus size={16} /> Save changes
               </>
             ) : (
               <>
-                <Check size={16} /> Save today's mood
+                <Plus size={16} /> Save today's mood
               </>
             )}
           </button>

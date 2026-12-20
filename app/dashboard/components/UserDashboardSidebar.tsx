@@ -2,7 +2,7 @@
 "use client";
 
 import { useDashboard } from "../DashboardContext";
-import { useUserContext } from "../UserContext";
+import { useUser } from "../hooks/useProfile";
 import Image from "next/image";
 import { useState, useEffect, useRef } from "react";
 import {
@@ -96,7 +96,7 @@ interface UserDashboardSidebarProps {
 export default function UserDashboardSidebar({
   isMobile,
 }: UserDashboardSidebarProps) {
-  const user = useUserContext();
+  const { user } = useUser();
   const { activePanel, setActivePanel } = useDashboard();
   const [isInactive, setIsInactive] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);

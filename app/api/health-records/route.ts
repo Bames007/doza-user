@@ -14,7 +14,7 @@ const RecordPayloadSchema = z.object({
     .string()
     .datetime({ offset: true })
     .or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
-  type: z.enum(["heartRate", "bloodPressure", "steps", "weight"]),
+  type: z.enum(["heartRate", "bloodPressure", "steps", "weight", "sleep"]),
   value: z.any(),
 });
 

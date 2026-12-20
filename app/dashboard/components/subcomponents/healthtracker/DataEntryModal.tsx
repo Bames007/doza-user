@@ -51,6 +51,7 @@ export function DataEntryModal({
   const label = metricConfig[selectedMetric]?.label ?? "Metric";
   const unit = metricConfig[selectedMetric]?.unit ?? "";
 
+  const [saveError, setSaveError] = useState<string | null>(null);
   const standardForm = useForm<StandardFormValues>({
     resolver: zodResolver(standardSchema),
     defaultValues: { date: new Date().toISOString().split("T")[0], value: 0 },
@@ -85,9 +86,12 @@ export function DataEntryModal({
   useEffect(() => {
     if (isBP) bpForm.clearErrors();
     else standardForm.clearErrors();
+    setSaveError(null);
   }, [selectedMetric]);
 
   const executeFormSubmit = async (payloadData: Record<string, any>) => {
+    setSaveError(null);
+
     let finalValue: any;
     if (isBP) {
       finalValue = {
@@ -98,14 +102,27 @@ export function DataEntryModal({
       finalValue = Number(payloadData.value);
     }
 
-    const res = await authPost("/api/health-records", {
-      date: payloadData.date,
-      type: selectedMetric,
-      value: finalValue,
-    });
+    try {
+      const res = await authPost("/api/health-records", {
+        date: payloadData.date,
+        type: selectedMetric,
+        value: finalValue,
+      });
 
-    if (res?.success) onSuccess();
-    else alert("Could not save your reading. Please try again.");
+      if (res?.success) {
+        onSuccess();
+      } else {
+        setSaveError(
+          res?.error || "Could not save your reading. Please try again.",
+        );
+      }
+    } catch (err) {
+      // authPost throws on non-2xx (400 validation, 500 server, network).
+      // Catch here so handleSubmit resolves and RHF resets isSubmitting.
+      const message =
+        err instanceof Error ? err.message : "Could not save your reading.";
+      setSaveError(message);
+    }
   };
 
   const activeSubmittingState = isBP
@@ -409,6 +426,23 @@ export function DataEntryModal({
                   {standardForm.formState.errors.value.message}
                 </p>
               )}
+            </div>
+          )}
+
+          {saveError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-rose-700"
+            >
+              <span className="flex-1">{saveError}</span>
+              <button
+                type="button"
+                onClick={() => setSaveError(null)}
+                aria-label="Dismiss error"
+                className="shrink-0 text-rose-400 hover:text-rose-700"
+              >
+                <X size={14} />
+              </button>
             </div>
           )}
 
